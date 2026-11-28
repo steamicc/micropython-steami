@@ -146,6 +146,7 @@ extern const dma_descr_t dma_I2C_4_TX;
 extern const dma_descr_t dma_I2C_4_RX;
 extern const dma_descr_t dma_SPI_SUBGHZ_TX;
 extern const dma_descr_t dma_SPI_SUBGHZ_RX;
+extern const dma_descr_t dma_SAI_1_A_RX;
 
 #elif defined(STM32N6)
 
