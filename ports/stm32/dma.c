@@ -583,6 +583,24 @@ const dma_descr_t dma_SPI_SUBGHZ_RX = { DMA1_Channel5, DMA_REQUEST_SUBGHZSPI_RX,
 const dma_descr_t dma_SPI_SUBGHZ_TX = { DMA1_Channel6, DMA_REQUEST_SUBGHZSPI_TX, dma_id_5, &dma_init_struct_spi_i2c };
 #endif
 
+#if defined(STM32WB)
+// Parameters to dma_init() for the SAI1 block A receiver (PDM microphone):
+// a circular byte stream from the SAI data register to a memory buffer.
+static const DMA_InitTypeDef dma_init_struct_sai_rx = {
+    .Request = 0, // set by dma_init_handle
+    .Direction = DMA_PERIPH_TO_MEMORY,
+    .PeriphInc = DMA_PINC_DISABLE,
+    .MemInc = DMA_MINC_ENABLE,
+    .PeriphDataAlignment = DMA_PDATAALIGN_BYTE,
+    .MemDataAlignment = DMA_MDATAALIGN_BYTE,
+    .Mode = DMA_CIRCULAR,
+    .Priority = DMA_PRIORITY_HIGH,
+};
+
+// DMA2 streams (DMA1 channel 1 is SPI1_RX, used by the STeaMi screen)
+const dma_descr_t dma_SAI_1_A_RX = { DMA2_Channel1, DMA_REQUEST_SAI1_A, dma_id_7, &dma_init_struct_sai_rx };
+#endif
+
 static const uint8_t dma_irqn[NSTREAM] = {
     DMA1_Channel1_IRQn,
     DMA1_Channel2_IRQn,

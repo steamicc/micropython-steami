@@ -28,6 +28,9 @@
     *(.text.FLASH_WaitForLastOperation)
     *(.text.HAL_FLASHEx_Erase)
     *(.text.HAL_GetTick)
+    *(.text.DMA2_Channel1_IRQHandler)
+    *(.text.HAL_DMA_IRQHandler)
+    *(.text.im34dt05_isr_*)
 
     __isr_vector_ram_end = .;
     . = ALIGN(4);
