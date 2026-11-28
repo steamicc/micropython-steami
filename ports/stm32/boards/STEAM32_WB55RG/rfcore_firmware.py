@@ -108,7 +108,9 @@ _OBFUSCATION_KEY = const(0x0573B55AA)
 
 # On boards using the internal flash filesystem, this must match the
 # `_micropy_hw_internal_flash_storage_end` symbol defined by the linker script
-# (see boards/STEAM32_WB55RG/stm32wb55xg_steami.ld).
+# (see boards/STEAM32_WB55RG/stm32wb55xg_steami.ld). There the filesystem is
+# 240 KB from 0x08088000 to 0x080C4000, so the staging area starts at
+# 0x080C4000.
 # We erase everything from here until the start of the secure area (defined by
 # SFSA) just to ensure that no other fragments of firmware files are left
 # behind. On boards with external flash, this just needs to ensure that it

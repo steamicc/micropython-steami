@@ -1,17 +1,17 @@
 /*
     GNU linker script for STM32WB55xG
 
-    STeaMi copy of stm32wb55xg.ld: the filesystem is moved up 16 KB to give
-    the application 528 KB (frozen Spleen fonts); keep FLASH_FS below the
-    BLE_HCILayer radio stack at 0x080E0000.
+    STeaMi copy of stm32wb55xg.ld: the filesystem is 240 KB from 0x08088000
+    to give the application 544 KB (frozen fonts and microphone module);
+    keep FLASH_FS below the BLE_HCILayer radio stack at 0x080E0000.
 */
 
 /* Specify the memory areas */
 MEMORY
 {
-    FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 528K /* pages 0-131 */
-    FLASH_APP (rx)  : ORIGIN = 0x08008000, LENGTH = 496K /* pages 8-131 */
-    FLASH_FS (r)    : ORIGIN = 0x08084000, LENGTH = 256K /* pages 132-195 */
+    FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 544K /* pages 0-135 */
+    FLASH_APP (rx)  : ORIGIN = 0x08008000, LENGTH = 512K /* pages 8-135 */
+    FLASH_FS (r)    : ORIGIN = 0x08088000, LENGTH = 240K /* pages 136-195 */
     RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 192K /* SRAM1 */
     RAM2A (xrw)     : ORIGIN = 0x20030000, LENGTH = 10K  /* SRAM2A */
     RAM2B (xrw)     : ORIGIN = 0x20038000, LENGTH = 10K  /* SRAM2B */
