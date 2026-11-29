@@ -5,15 +5,9 @@ STARTUP_FILE = $(STM32LIB_CMSIS_BASE)/Source/Templates/gcc/startup_stm32wb55xx_c
 
 OPENOCD_CONFIG = boards/STEAM32_WB55RG/openocd_steami.cfg
 
-ifeq ($(USE_MBOOT),1)
-# When using Mboot all the text goes together after the bootloader
-LD_FILES = boards/STEAM32_WB55RG/stm32wb55xg_steami.ld boards/common_bl.ld
-TEXT0_ADDR = 0x08008000
-else
-# When not using Mboot the text goes at the start of flash
+# The firmware starts at the beginning of flash (no mboot bootloader)
 LD_FILES = boards/STEAM32_WB55RG/stm32wb55xg_steami.ld boards/common_basic.ld
 TEXT0_ADDR = 0x08000000
-endif
 
 # MicroPython settings
 MICROPY_PY_BLUETOOTH = 1
