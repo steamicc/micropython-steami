@@ -1,0 +1,51 @@
+name: stm32 port (STeaMi board)
+
+# Builds the STEAM32_WB55RG board the way micropython-steami-lib does
+# (`make micropython-firmware`): board submodules, including the frozen
+# lib/micropython-steami-lib, then mpy-cross and the stm32 port.
+#
+# No `paths` filter: `build_steami32` is meant to be a required check, and a
+# workflow skipped by a filter never reports it, which would leave pull
+# requests that only touch other files waiting for it.
+
+on:
+  push:
+    branches:
+      - stm32-steami-rev1d-final
+  pull_request:
+    branches:
+      - stm32-steami-rev1d-final
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build_steami32:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      BOARD: STEAM32_WB55RG
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Install packages
+      run: tools/ci.sh stm32_setup && tools/ci.sh stm32_path >> $GITHUB_PATH
+    - name: Fetch the board submodules
+      run: make -C ports/stm32 BOARD=$BOARD submodules
+    - name: Build mpy-cross
+      run: make -j$(nproc) -C mpy-cross
+    - name: Build the firmware
+      run: make -j$(nproc) -C ports/stm32 BOARD=$BOARD
+    - name: Check the firmware files
+      run: |
+        build_dir=ports/stm32/build-$BOARD
+        for f in firmware.hex firmware.bin; do
+          test -s $build_dir/$f || { echo "::error::$build_dir/$f is missing or empty"; exit 1; }
+        done
+        ls -l $build_dir/firmware.hex $build_dir/firmware.bin
+        arm-none-eabi-size $build_dir/firmware.elf
