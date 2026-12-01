@@ -1,0 +1,136 @@
+# Follows the releases of steamicc/micropython-steami-lib: pins the
+# lib/micropython-steami-lib submodule on the latest release tag, in a pull
+# request that is merged automatically once the required checks pass
+# (build_steami32 builds the STEAM32_WB55RG firmware, so it also checks that
+# the firmware still fits in the flash).
+#
+# The work is done by .github/scripts/suivre_micropython_steami_lib.py (see
+# its docstring), tested by .github/scripts/tests (steami-bots.yml). One
+# branch per version, suivre/micropython-steami-lib-vX-Y-Z; a pull request
+# closed without merging is a human refusal of that version.
+#
+# Triggers: the release workflow of micropython-steami-lib dispatches this
+# workflow; a daily run catches up on a missed dispatch; the end of a
+# "stm32 port (STeaMi board)" run on a branch of the bot runs the guard again:
+# it reruns a red required check once, and a check still red is reported
+# (comment on the pull request; issue in micropython-steami-lib when
+# build_steami32 is red).
+#
+# The commits are made with git under the identity of the organization
+# variables ROBOT_GIT_NAME and ROBOT_GIT_EMAIL: tools/verifygitlog.py (the
+# `commit-formatting` check) rejects an e-mail that contains "noreply", such
+# as the one of the GitHub App.
+#
+# Requirements: secrets RELEASE_APP_ID and RELEASE_APP_SECRET of the
+# semantic-release-updater App, installed on micropython-steami and
+# micropython-steami-lib; variables ROBOT_GIT_NAME and ROBOT_GIT_EMAIL;
+# "Allow auto-merge"; ruleset on stm32-steami-rev1d-final requiring
+# code-formatting, codespell, ruff, commit-formatting and build_steami32.
+name: suivre-micropython-steami-lib
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_run:
+    workflows: ["stm32 port (STeaMi board)"]
+    types: [completed]
+
+# GITHUB_TOKEN is not used: everything goes through the GitHub App token.
+permissions:
+  contents: read
+
+# One run at a time: two runs at once would create the same branch.
+concurrency:
+  group: suivre-micropython-steami-lib
+  cancel-in-progress: false
+
+jobs:
+  suivre:
+    name: new micropython-steami-lib release?
+    # Not in forks; after a build run, only for a branch of the bot pushed to
+    # this repository.
+    if: >-
+      github.repository == 'steamicc/micropython-steami'
+      && (github.event_name != 'workflow_run'
+          || (startsWith(github.event.workflow_run.head_branch, 'suivre/micropython-steami-lib-v')
+              && github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check the GitHub App secrets
+        env:
+          APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          APP_SECRET: ${{ secrets.RELEASE_APP_SECRET }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "$APP_ID" ] || missing+=(RELEASE_APP_ID)
+          [ -n "$APP_SECRET" ] || missing+=(RELEASE_APP_SECRET)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing secret(s): ${missing[*]}. Give this repository the RELEASE_APP_ID and RELEASE_APP_SECRET secrets of the semantic-release-updater GitHub App, installed on steamicc/micropython-steami and steamicc/micropython-steami-lib."
+            exit 1
+          fi
+
+      - name: Check the bot identity
+        env:
+          ROBOT_GIT_NAME: ${{ vars.ROBOT_GIT_NAME }}
+          ROBOT_GIT_EMAIL: ${{ vars.ROBOT_GIT_EMAIL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ROBOT_GIT_NAME" ] || [ -z "$ROBOT_GIT_EMAIL" ]; then
+            echo "::error::The organization variables ROBOT_GIT_NAME and ROBOT_GIT_EMAIL are missing or empty: the bot commits under this identity (Settings > Secrets and variables > Actions > Variables)."
+            exit 1
+          fi
+          if [[ "${ROBOT_GIT_EMAIL,,}" == *noreply* ]]; then
+            echo "::error::ROBOT_GIT_EMAIL contains 'noreply': tools/verifygitlog.py (the commit-formatting check) rejects such an e-mail. Use an address of the organization."
+            exit 1
+          fi
+          echo "Commits by $ROBOT_GIT_NAME <$ROBOT_GIT_EMAIL>."
+
+      - name: Create the GitHub App token for this repository
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_SECRET }}
+          owner: steamicc
+          repositories: micropython-steami
+          permission-contents: write
+          permission-pull-requests: write
+          # The rebuilt branch of the bot may change .github/workflows/ when
+          # the default branch did: GitHub refuses that push without it.
+          permission-workflows: write
+          # The guard reruns a red required check once.
+          permission-actions: write
+
+      # The App bypasses the rulesets of micropython-steami-lib: its token
+      # there can only write issues (failure report), and only the script
+      # step that opens them gets it.
+      - name: Create the GitHub App token for the micropython-steami-lib issues
+        id: app-lib
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_SECRET }}
+          owner: steamicc
+          repositories: micropython-steami-lib
+          permission-issues: write
+
+      # Whole history: tools/verifygitlog.py checks HEAD^..HEAD and the bot
+      # compares its branch with the default branch. No submodule: the
+      # gitlink is moved with git update-index. The token is not kept in
+      # .git/config: the push passes it through the environment.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Follow the latest micropython-steami-lib release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          LIB_ISSUES_TOKEN: ${{ steps.app-lib.outputs.token }}
+          ROBOT_GIT_NAME: ${{ vars.ROBOT_GIT_NAME }}
+          ROBOT_GIT_EMAIL: ${{ vars.ROBOT_GIT_EMAIL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 .github/scripts/suivre_micropython_steami_lib.py
