@@ -1,5 +1,8 @@
 include("$(PORT_DIR)/boards/manifest.py")
 
+# Frozen boot script
+module("_boot.py")
+
 # Utils
 require("time")
 
