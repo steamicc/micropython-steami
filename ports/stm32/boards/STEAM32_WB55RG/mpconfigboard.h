@@ -68,6 +68,9 @@
 #define MICROPY_HW_LED_ON(pin)      (mp_hal_pin_high(pin))
 #define MICROPY_HW_LED_OFF(pin)     (mp_hal_pin_low(pin))
 
+// Frozen boot script (displays the default idle eyes on reset)
+#define MICROPY_BOARD_FROZEN_BOOT_FILE "_boot.py"
+
 // Bluetooth config
 #define MICROPY_HW_BLE_UART_ID       (0)
 #define MICROPY_HW_BLE_UART_BAUDRATE (115200)
