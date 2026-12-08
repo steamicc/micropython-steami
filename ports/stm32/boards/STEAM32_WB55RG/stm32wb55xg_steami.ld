@@ -1,17 +1,19 @@
 /*
     GNU linker script for STM32WB55xG
 
-    STeaMi copy of stm32wb55xg.ld: the filesystem is 240 KB from 0x08088000
-    to give the application 544 KB (frozen fonts and microphone module);
-    keep FLASH_FS below the BLE_HCILayer radio stack at 0x080E0000.
+    STeaMi copy of stm32wb55xg.ld: the filesystem is 240 KB from 0x0808C000
+    to give the application 560 KB (frozen fonts, microphone and radio
+    modules); keep FLASH_FS below the BLE_HCILayer radio stack at 0x080E0000.
+    The end of FLASH_FS is the start of the radio-stack staging area
+    (STAGING_AREA_START in rfcore_firmware.py).
     There is no mboot bootloader, so no FLASH_APP region.
 */
 
 /* Specify the memory areas */
 MEMORY
 {
-    FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 544K /* pages 0-135 */
-    FLASH_FS (r)    : ORIGIN = 0x08088000, LENGTH = 240K /* pages 136-195 */
+    FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 560K /* pages 0-139 */
+    FLASH_FS (r)    : ORIGIN = 0x0808C000, LENGTH = 240K /* pages 140-199 */
     RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 192K /* SRAM1 */
     RAM2A (xrw)     : ORIGIN = 0x20030000, LENGTH = 10K  /* SRAM2A */
     RAM2B (xrw)     : ORIGIN = 0x20038000, LENGTH = 10K  /* SRAM2B */
@@ -63,3 +65,4 @@ SECTIONS
 _steami_radio_stack_start = 0x080E0000; /* BLE_HCILayer v1.20.0 */
 ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) == ORIGIN(FLASH_FS), "FLASH must end where FLASH_FS starts")
 ASSERT(ORIGIN(FLASH_FS) + LENGTH(FLASH_FS) <= _steami_radio_stack_start, "FLASH_FS overlaps the BLE_HCILayer radio stack at 0x080E0000")
+ASSERT(ORIGIN(FLASH_FS) % 4K == 0 && LENGTH(FLASH_FS) % 4K == 0, "FLASH_FS must start and end on a 4 KB flash page")
