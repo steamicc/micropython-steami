@@ -20,6 +20,6 @@ GIT_SUBMODULES += $(STEAMI_LIB_DIR)
 FROZEN_MANIFEST = $(BOARD_DIR)/manifest.py
 MICROPY_MANIFEST_STEAMI_LIB_DIR = $(TOP)/$(STEAMI_LIB_DIR)
 # Freeze the Python modules with -O3 (no asserts, smaller bytecode) so that
-# the drivers and the steami package fit in the 544 KB application flash
+# the drivers and the steami package fit in the 560 KB application flash
 # (see stm32wb55xg_steami.ld).
 MPY_CROSS_FLAGS += -O3
