@@ -1270,6 +1270,9 @@ static bool uart_wait_flag_set(machine_uart_obj_t *self, uint32_t flag, uint32_t
     // an interrupt and the flag can be set quickly if the baudrate is large.
     uint32_t start = HAL_GetTick();
     for (;;) {
+        // Check the timeout before reading the flag: an interrupt can stop this loop for
+        // longer than the timeout (eg a flash erase), and the flag may be set meanwhile.
+        bool timed_out = timeout == 0 || HAL_GetTick() - start >= timeout;
         #if defined(STM32F4) || defined(STM32L1)
         if (self->uartx->SR & flag) {
             return true;
@@ -1279,8 +1282,8 @@ static bool uart_wait_flag_set(machine_uart_obj_t *self, uint32_t flag, uint32_t
             return true;
         }
         #endif
-        if (timeout == 0 || HAL_GetTick() - start >= timeout) {
-            return false; // timeout
+        if (timed_out) {
+            return false;
         }
     }
 }
