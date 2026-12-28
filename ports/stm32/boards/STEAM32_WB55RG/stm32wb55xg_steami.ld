@@ -15,7 +15,7 @@ MEMORY
     FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 560K /* pages 0-139 */
     FLASH_FS (r)    : ORIGIN = 0x0808C000, LENGTH = 240K /* pages 140-199 */
     RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 192K /* SRAM1 */
-    RAM2A (xrw)     : ORIGIN = 0x20030000, LENGTH = 10K  /* SRAM2A */
+    RAM2A (xrw)     : ORIGIN = 0x20030000, LENGTH = 10K - 4 /* SRAM2A, see _steami_jacdac_address */
     RAM2B (xrw)     : ORIGIN = 0x20038000, LENGTH = 10K  /* SRAM2B */
 }
 
@@ -50,6 +50,8 @@ SECTIONS
         . = . + 64; /* Leave room for the mb_ref_table_t (assuming IPCCDBA==0). */
         *rfcore.o(.bss.ipcc_mem_*)
         . = ALIGN(4);
+        *(.bss.jacdac_bridge) /* the Jacdac frames shown to the computer, not to use the heap */
+        . = ALIGN(4);
     } >RAM2A
 
     /* Put all IPCC buffers into SRAM2B. */
@@ -61,8 +63,14 @@ SECTIONS
     } >RAM2B
 }
 
+/* The last word of the 10 KB of SRAM2A holds the address of the Jacdac exchange
+   buffer: the computer reads it there through the debug probe, in every firmware
+   of the STeaMi. */
+_steami_jacdac_address = ORIGIN(RAM2A) + LENGTH(RAM2A);
+
 /* Build-time layout checks */
 _steami_radio_stack_start = 0x080E0000; /* BLE_HCILayer v1.20.0 */
 ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) == ORIGIN(FLASH_FS), "FLASH must end where FLASH_FS starts")
 ASSERT(ORIGIN(FLASH_FS) + LENGTH(FLASH_FS) <= _steami_radio_stack_start, "FLASH_FS overlaps the BLE_HCILayer radio stack at 0x080E0000")
 ASSERT(ORIGIN(FLASH_FS) % 4K == 0 && LENGTH(FLASH_FS) % 4K == 0, "FLASH_FS must start and end on a 4 KB flash page")
+ASSERT(_steami_jacdac_address == 0x200327FC, "The computer looks for the Jacdac exchange buffer at 0x200327FC")
