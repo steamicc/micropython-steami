@@ -1,0 +1,125 @@
+# Pins the lib/micropython-steami-lib submodule on the latest release of the
+# library, in a pull request (branch chore/epinglages) merged automatically
+# once the required checks pass. build_steami32 also checks that the firmware
+# still fits in the flash. A version that fails stays blocked by an
+# `epinglage-bloque` issue. How it works: https://github.com/steamicc/epinglages
+#
+# The settings are in .github/epinglages.json, and the submodule is moved by
+# .github/scripts/pin_steami_lib.sh. A missed or repeated run has no effect.
+# The library also dispatches this workflow after each release.
+#
+# Two jobs: `preparer` runs the scripts, without any secret; `publier` has the
+# token of the App and runs nothing that was downloaded.
+#
+# Requirements: secrets RELEASE_APP_ID and RELEASE_APP_SECRET, App installed on
+# this repository (Actions, Contents, Issues and Pull requests: write), Issues
+# and auto-merge enabled, ruleset on stm32-steami-rev1d-final requiring the
+# checks of .github/epinglages.json, with no bypass for the App.
+name: Version pins
+
+on:
+  workflow_dispatch:
+    inputs:
+      essai:
+        description: Show the decision without writing anything
+        type: boolean
+        default: false
+  schedule:
+    - cron: '41 * * * *'
+  # The slowest required check is finished. On the default branch, only a rerun
+  # asked by the action matters.
+  workflow_run:
+    workflows: ["stm32 port (STeaMi board)"]
+    types: [completed]
+    branches: [chore/epinglages, stm32-steami-rev1d-final]
+  # Merged or refused: the next versions follow at once. Taken over by a human:
+  # no automatic merge any more.
+  pull_request:
+    types: [closed, labeled, synchronize]
+
+permissions: {}
+
+# Each run reads the whole state: a pending one can replace another. A run with
+# nothing to do has its own group, otherwise it would cancel the pending one.
+concurrency:
+  group: >-
+    epinglages${{ (inputs.essai
+    || (github.event_name == 'workflow_run' && (github.event.workflow_run.head_repository.full_name != github.repository
+    || (github.event.workflow_run.head_branch == 'stm32-steami-rev1d-final' && github.event.workflow_run.run_attempt == 1)))
+    || (github.event_name == 'pull_request' && (github.event.action != 'closed'
+    || github.event.pull_request.head.repo.full_name != github.repository
+    || github.event.pull_request.head.ref != 'chore/epinglages')))
+    && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: false
+
+jobs:
+  preparer:
+    if: >-
+      github.repository == 'steamicc/micropython-steami' &&
+      (github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.workflow_run.head_branch != 'stm32-steami-rev1d-final' || github.event.workflow_run.run_attempt > 1))) &&
+      (github.event_name != 'pull_request' || (github.event.action == 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.head.ref == 'chore/epinglages'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      agir: ${{ steps.plan.outputs.agir }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: stm32-steami-rev1d-final
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15.2'
+      - id: plan
+        uses: steamicc/epinglages/preparer@v1
+
+  publier:
+    needs: preparer
+    if: needs.preparer.outputs.agir == 'true' && !inputs.essai
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: stm32-steami-rev1d-final
+          persist-credentials: false
+      - uses: steamicc/epinglages/publier@v1
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          app-secret: ${{ secrets.RELEASE_APP_SECRET }}
+
+  # At once, without waiting for a run: the checks may finish before it.
+  laisser:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.auto_merge &&
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'chore/epinglages' &&
+      github.event.sender.login != 'semantic-release-updater[bot]' &&
+      (github.event.action == 'synchronize' || github.event.label.name == 'garder-ouverte')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_SECRET }}
+          permission-contents: write
+          permission-pull-requests: write
+      - run: gh pr merge "$PR" -R "$GITHUB_REPOSITORY" --disable-auto
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ github.event.pull_request.number }}

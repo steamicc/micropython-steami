@@ -1,8 +1,8 @@
 name: STeaMi bots
 
-# Tests of the scripts of the STeaMi bots (.github/scripts): the bot that
-# follows micropython-steami-lib and the copy of the common auto-merge guard.
-# Not a required check, so the paths filter is harmless.
+# Tests of the script and of the settings of the version pins
+# (.github/scripts, .github/epinglages.json). Not a required check, so the
+# paths filter is harmless.
 
 on:
   push:

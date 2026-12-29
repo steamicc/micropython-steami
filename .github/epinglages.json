@@ -1,0 +1,21 @@
+{
+  "titre": "lib/micropython-steami-lib: Update to {resume}.",
+  "langue": "en",
+  "signature": true,
+  "identite": { "nom": "STeaMi robot", "courriel": "robot@steami.cc" },
+  "checks": {
+    "code-formatting": "code_formatting.yml",
+    "codespell": "codespell.yml",
+    "ruff": "ruff.yml",
+    "commit-formatting": "commit_formatting.yml",
+    "build_steami32": "steami.yml"
+  },
+  "sources": {
+    "steami-lib": {
+      "type": "commande",
+      "verifier": "bash .github/scripts/pin_steami_lib.sh check",
+      "appliquer": "bash .github/scripts/pin_steami_lib.sh apply",
+      "lien": "https://github.com/steamicc/micropython-steami-lib/releases/tag/{version}"
+    }
+  }
+}
