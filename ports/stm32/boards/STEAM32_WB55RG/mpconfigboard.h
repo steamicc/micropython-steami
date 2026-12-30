@@ -42,6 +42,9 @@
 #define MICROPY_HW_I2C3_SCL         (pin_C0)
 #define MICROPY_HW_I2C3_SDA         (pin_C1)
 
+// Same default as the Arduino and CODAL libraries of the board
+#define MICROPY_HW_I2C_DEFAULT_FREQ (100000)
+
 // SPI buses
 #define MICROPY_HW_SPI1_NAME        "SPIINT"
 #define MICROPY_HW_SPI1_NSS         (pin_D0)
