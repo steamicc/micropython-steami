@@ -549,9 +549,45 @@ static inline void mp_hal_stdio_mode_orig(void) {
 }
 #endif
 
-int pyexec_raw_repl(void) {
-    vstr_t line;
-    vstr_init(&line, 32);
+// Run one of the REPL loops below. Receiving the input can raise an exception, for example
+// MemoryError when the heap is too full to hold it. There may be no outer handler, so catch
+// it here, print it, and return 0 so that the caller enters the REPL again.
+static int run_repl_loop(int (*repl_loop)(volatile bool *)) {
+    // Set by the loop while it receives a block of input that ends with Ctrl-C or Ctrl-D.
+    volatile bool in_block = false;
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        int ret = repl_loop(&in_block);
+        nlr_pop();
+        return ret;
+    }
+
+    bool raw = pyexec_mode_kind == PYEXEC_MODE_RAW_REPL;
+    if (!raw) {
+        mp_hal_stdout_tx_str("\r\n");
+        mp_obj_print_exception(&mp_plat_print, MP_OBJ_FROM_PTR(nlr.ret_val));
+    }
+    if (in_block) {
+        // Discard the rest of the block, so that it's not taken as REPL input.
+        int c;
+        do {
+            c = mp_hal_stdin_rx_chr();
+        } while (c != CHAR_CTRL_C && c != CHAR_CTRL_D);
+    }
+    if (raw) {
+        // Report the exception as if it came from executing the block.
+        mp_hal_stdout_tx_str("OK\x04");
+        mp_obj_print_exception(&mp_plat_print, MP_OBJ_FROM_PTR(nlr.ret_val));
+        mp_hal_stdout_tx_str("\x04");
+    }
+    mp_hal_stdio_mode_orig();
+    return 0;
+}
+
+static int raw_repl_loop(volatile bool *in_block) {
+    // Allocate the line only when there is input, so that entering the REPL can't fail.
+    vstr_t line = { 0 };
+    *in_block = true;
 
     mp_hal_stdio_mode_raw();
 
@@ -616,9 +652,13 @@ raw_repl_reset:
     }
 }
 
-int pyexec_friendly_repl(void) {
-    vstr_t line;
-    vstr_init(&line, 32);
+int pyexec_raw_repl(void) {
+    return run_repl_loop(raw_repl_loop);
+}
+
+static int friendly_repl_loop(volatile bool *in_block) {
+    // Allocate the line only when there is input, so that entering the REPL can't fail.
+    vstr_t line = { 0 };
 
     mp_hal_stdio_mode_raw();
 
@@ -683,10 +723,12 @@ friendly_repl_reset:
             // paste mode
             mp_hal_stdout_tx_str("\r\npaste mode; Ctrl-C to cancel, Ctrl-D to finish\r\n=== ");
             vstr_reset(&line);
+            *in_block = true;
             for (;;) {
                 char c = mp_hal_stdin_rx_chr();
                 if (c == CHAR_CTRL_C) {
                     // cancel everything
+                    *in_block = false;
                     mp_hal_stdout_tx_str("\r\n");
                     goto input_restart;
                 } else if (c == CHAR_CTRL_D) {
@@ -703,6 +745,7 @@ friendly_repl_reset:
                     }
                 }
             }
+            *in_block = false;
             parse_input_kind = MP_PARSE_FILE_INPUT;
         } else if (vstr_len(&line) == 0) {
             continue;
@@ -730,6 +773,10 @@ friendly_repl_reset:
         }
         mp_hal_stdio_mode_raw();
     }
+}
+
+int pyexec_friendly_repl(void) {
+    return run_repl_loop(friendly_repl_loop);
 }
 
 #endif // MICROPY_REPL_EVENT_DRIVEN

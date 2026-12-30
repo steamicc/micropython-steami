@@ -1,0 +1,34 @@
+MicroPython \.\+ version
+Type "help()" for more information.
+>>> # cmdline: -X heapsize=60K
+>>> # Test that a MemoryError while receiving a paste is reported and the REPL still works.
+>>> 
+>>> # Fill the heap, and leave only 4k free.
+>>> l = None
+>>> r = bytearray(4096)
+>>> 
+paste mode; Ctrl-C to cancel, Ctrl-D to finish
+=== 
+=== try:
+===     while 1:
+===         l = [l, bytearray(64)]
+=== except MemoryError:
+===     r = None
+=== 
+>>> 
+>>> 
+>>> # Paste more than that. The rest of the paste must be discarded.
+>>> 
+paste mode; Ctrl-C to cancel, Ctrl-D to finish
+=== 
+########
+MemoryError: memory allocation failed, allocating \.\+ bytes
+MicroPython \.\+ version
+Type "help()" for more information.
+>>> 
+>>> 
+>>> # The REPL is still there.
+>>> l = None
+>>> print("REPL", "alive")
+REPL alive
+>>> 
