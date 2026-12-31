@@ -29,7 +29,7 @@ on:
   # The slowest required check is finished. On the default branch, only a rerun
   # asked by the action matters.
   workflow_run:
-    workflows: ["stm32 port (STeaMi board)"]
+    workflows: [CI]
     types: [completed]
     branches: [chore/epinglages, stm32-steami-rev1d-final]
   # Merged or refused: the next versions follow at once. Taken over by a human:
