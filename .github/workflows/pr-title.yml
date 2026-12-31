@@ -27,7 +27,7 @@ jobs:
         run: |
           regex='^[^!]+: [A-Z].* .+\.$'
           if ! [[ "$PR_TITLE" =~ $regex ]]; then
-            echo "::error::Invalid pull request title: "$PR_TITLE". Expected form: prefix: Description."
+            echo "::error::Invalid pull request title: '$PR_TITLE'. Expected form: prefix: Description."
             exit 1
           fi
           echo "Valid title: $PR_TITLE"
