@@ -8,7 +8,8 @@
     "codespell": "codespell.yml",
     "ruff": "ruff.yml",
     "commit-formatting": "commit_formatting.yml",
-    "build_steami32": "steami.yml"
+    "build_steami32": "steami.yml",
+    "pr-title": "pr-title.yml"
   },
   "sources": {
     "steami-lib": {
