@@ -1,0 +1,124 @@
+name: CI
+
+# Checks of steamicc. The upstream workflows that they replace (code_formatting.yml,
+# codespell.yml, commit_formatting.yml and ruff.yml) are kept as they are, so that merging
+# upstream gives no conflict, and disabled in the settings of the repository. The versions
+# of codespell and ruff are read from them.
+
+on:
+  push:
+    branches:
+      - stm32-steami-rev1d-final
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: lint
+    # ubuntu-22.04: the version of code_formatting.yml, for the same uncrustify.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # The files of STeaMi only: the others come from upstream.
+    - name: Lint the workflows (actionlint 1.7.12)
+      run: >-
+        docker run --rm -v "$PWD:/repo:ro" -w /repo
+        rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        -color -shellcheck= -pyflakes=
+        .github/workflows/check-commits.yml .github/workflows/ci.yml
+        .github/workflows/epinglages.yml .github/workflows/pr-title.yml
+    - name: Lint the scripts (shellcheck 0.11.0)
+      run: >-
+        docker run --rm -v "$PWD:/mnt:ro"
+        koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+        --severity=warning .github/scripts/pin_steami_lib.sh
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.15.2"
+    - name: Lint and format of the Python code (ruff)
+      run: |
+        version=$(grep -oE 'ruff==[0-9.]+' .github/workflows/ruff.yml)
+        pipx install "$version"
+        ruff check --output-format=github .
+        ruff format --diff .
+    - name: Spelling (codespell)
+      run: |
+        version=$(grep -oE 'codespell==[0-9.]+' .github/workflows/codespell.yml)
+        python -m pip install "$version" tomli
+        codespell
+    - name: Format of the C code
+      run: |
+        tools/ci.sh c_code_formatting_setup
+        tools/ci.sh c_code_formatting_run
+        git diff --exit-code
+
+  # Script and settings of the version pins.
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.15.2"
+    - name: Install pytest
+      run: python -m pip install pytest==9.2.0
+    - name: Run the tests
+      run: python -m pytest -v .github/scripts/tests
+
+  # The STEAM32_WB55RG board, the way micropython-steami-lib builds it (`make
+  # micropython-firmware`): board submodules, including the frozen
+  # lib/micropython-steami-lib, then mpy-cross and the stm32 port.
+  build:
+    name: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      BOARD: STEAM32_WB55RG
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Install packages
+      run: tools/ci.sh stm32_setup && tools/ci.sh stm32_path >> $GITHUB_PATH
+    - name: Fetch the board submodules
+      run: make -C ports/stm32 BOARD=$BOARD submodules
+    - name: Build mpy-cross
+      run: make -j$(nproc) -C mpy-cross
+    - name: Build the firmware
+      run: make -j$(nproc) -C ports/stm32 BOARD=$BOARD
+    - name: Check the firmware files
+      run: |
+        build_dir=ports/stm32/build-$BOARD
+        for f in firmware.hex firmware.bin; do
+          test -s $build_dir/$f || { echo "::error::$build_dir/$f is missing or empty"; exit 1; }
+        done
+        ls -l $build_dir/firmware.hex $build_dir/firmware.bin
+        arm-none-eabi-size $build_dir/firmware.elf
+
+  # Green when all the other jobs of the workflow are. Required check: do not rename it.
+  ci-ok:
+    name: ci-ok
+    needs: [lint, tests, build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Read the results of the other jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"

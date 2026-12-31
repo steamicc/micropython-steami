@@ -4,11 +4,8 @@
   "signature": true,
   "identite": { "nom": "STeaMi robot", "courriel": "robot@steami.cc" },
   "checks": {
-    "code-formatting": "code_formatting.yml",
-    "codespell": "codespell.yml",
-    "ruff": "ruff.yml",
-    "commit-formatting": "commit_formatting.yml",
-    "build_steami32": "steami.yml",
+    "ci-ok": "ci.yml",
+    "check-commit-messages": "check-commits.yml",
     "pr-title": "pr-title.yml"
   },
   "sources": {

@@ -1,6 +1,6 @@
 # Pins the lib/micropython-steami-lib submodule on the latest release of the
 # library, in a pull request (branch chore/epinglages) merged automatically
-# once the required checks pass. build_steami32 also checks that the firmware
+# once the required checks pass. build also checks that the firmware
 # still fits in the flash. A version that fails stays blocked by an
 # `epinglage-bloque` issue. How it works: https://github.com/steamicc/epinglages
 #
@@ -29,7 +29,7 @@ on:
   # The slowest required check is finished. On the default branch, only a rerun
   # asked by the action matters.
   workflow_run:
-    workflows: ["stm32 port (STeaMi board)"]
+    workflows: [CI]
     types: [completed]
     branches: [chore/epinglages, stm32-steami-rev1d-final]
   # Merged or refused: the next versions follow at once. Taken over by a human:
