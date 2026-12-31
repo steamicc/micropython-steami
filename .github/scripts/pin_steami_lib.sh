@@ -71,7 +71,7 @@ apply)
     {
         echo "[Changes since the pinned commit](https://github.com/$REPO/compare/$pinned...$version)."
         echo
-        echo "\`build_steami32\` builds the firmware with this release frozen in: it fails when the firmware no longer fits in the flash."
+        echo "\`build\` builds the firmware with this release frozen in: it fails when the firmware no longer fits in the flash."
     } >>"$EPINGLAGE_NOTE"
     ;;
 *)
