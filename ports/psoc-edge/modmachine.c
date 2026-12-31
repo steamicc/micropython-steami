@@ -46,11 +46,47 @@ enum clock_freq_type freq_peri;
 
 #if MICROPY_PY_MACHINE
 
+void machine_deinit(void) {
+    machine_pin_irq_deinit_all();
+    machine_uart_deinit_all();
+    machine_i2c_deinit_all();
+    #if MICROPY_PY_MACHINE_I2C_TARGET
+    machine_i2c_target_deinit_all();
+    #endif
+}
+
 // machine.idle()
 // This executies a wfi machine instruction which reduces power consumption
 // of the MCU until an interrupt occurs, at which point execution continues.
 static void mp_machine_idle(void) {
     __WFI(); // standard ARM instruction
+}
+
+static mp_obj_t mp_machine_unique_id(void) {
+    uint64_t id = Cy_SysLib_GetUniqueId();
+    return mp_obj_new_bytes((const byte *)&id, sizeof(id));
+}
+
+static mp_obj_t mp_machine_get_freq(void) {
+    mp_raise_NotImplementedError(MP_ERROR_TEXT("machine.freq not implemented"));
+}
+
+static void mp_machine_set_freq(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    (void)args;
+    mp_raise_NotImplementedError(MP_ERROR_TEXT("machine.freq set not implemented"));
+}
+
+static void mp_machine_lightsleep(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    (void)args;
+    mp_raise_NotImplementedError(MP_ERROR_TEXT("machine.lightsleep not implemented"));
+}
+
+MP_NORETURN static void mp_machine_deepsleep(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    (void)args;
+    mp_raise_NotImplementedError(MP_ERROR_TEXT("machine.deepsleep not implemented"));
 }
 /* TODO: currently unused
 static void mp_machine_set_freq(size_t n_args, const mp_obj_t *args) {

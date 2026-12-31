@@ -163,12 +163,8 @@ static mp_obj_t lwip_slip_make_new(mp_obj_t type_in, size_t n_args, size_t n_kw,
     MP_STATE_VM(lwip_slip_stream) = args[0];
 
     ip_addr_t iplocal, ipremote;
-    if (!ipaddr_aton(mp_obj_str_get_str(args[1]), &iplocal)) {
-        mp_raise_ValueError(MP_ERROR_TEXT("not a valid local IP"));
-    }
-    if (!ipaddr_aton(mp_obj_str_get_str(args[2]), &ipremote)) {
-        mp_raise_ValueError(MP_ERROR_TEXT("not a valid remote IP"));
-    }
+    lwip_parse_ip_addr(args[1], &iplocal);
+    lwip_parse_ip_addr(args[2], &ipremote);
 
     struct netif *n = &lwip_slip_obj.lwip_netif;
     if (netif_add(n, &iplocal, IP_ADDR_BROADCAST, &ipremote, NULL, slipif_init, ip_input) == NULL) {
@@ -414,7 +410,7 @@ static void lwip_socket_free_incoming(lwip_socket_obj_t *socket, bool free_queue
 #if LWIP_VERSION_MAJOR < 2
 #define IPADDR_STRLEN_MAX 46
 #endif
-mp_obj_t lwip_format_inet_addr(const ip_addr_t *ip, mp_uint_t port) {
+static mp_obj_t lwip_format_inet_addr(const ip_addr_t *ip, mp_uint_t port) {
     char ipstr[IPADDR_STRLEN_MAX];
     ipaddr_ntoa_r(ip, ipstr, sizeof(ipstr));
     mp_obj_t tuple[2] = {
@@ -424,11 +420,10 @@ mp_obj_t lwip_format_inet_addr(const ip_addr_t *ip, mp_uint_t port) {
     return mp_obj_new_tuple(2, tuple);
 }
 
-mp_uint_t lwip_parse_inet_addr(mp_obj_t addr_in, ip_addr_t *out_ip) {
+static mp_uint_t lwip_parse_inet_addr(mp_obj_t addr_in, ip_addr_t *out_ip) {
     mp_obj_t *addr_items;
     mp_obj_get_array_fixed_n(addr_in, 2, &addr_items);
-    size_t addr_len;
-    const char *addr_str = mp_obj_str_get_data(addr_items[0], &addr_len);
+    const char *addr_str = mp_obj_str_get_str(addr_items[0]);
     if (*addr_str == 0) {
         #if LWIP_IPV6
         *out_ip = *IP6_ADDR_ANY;
@@ -436,12 +431,18 @@ mp_uint_t lwip_parse_inet_addr(mp_obj_t addr_in, ip_addr_t *out_ip) {
         *out_ip = *IP_ADDR_ANY;
         #endif
     } else {
-        if (!ipaddr_aton(addr_str, out_ip)) {
-            mp_raise_ValueError(MP_ERROR_TEXT("invalid arguments"));
-        }
+        lwip_parse_ip_addr(addr_items[0], out_ip);
     }
     return mp_obj_get_int(addr_items[1]);
 }
+
+void lwip_parse_ip_addr(mp_obj_t arg, ip_addr_t *out_addr) {
+    const char *temp_str = mp_obj_str_get_str(arg);
+    if (!ipaddr_aton(temp_str, out_addr)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid IP address"));
+    }
+}
+
 
 /*******************************************************************************/
 // Callback functions for the lwIP raw API.
@@ -793,12 +794,13 @@ static mp_uint_t lwip_tcp_send(lwip_socket_obj_t *socket, const byte *buf, mp_ui
     u16_t write_len = MIN(available, len);
 
     // If tcp_write returns ERR_MEM then there's currently not enough memory to
-    // queue the write, so wait and keep trying until it succeeds (with 10s limit).
+    // queue the write, so poll and keep trying until it succeeds (with 10s limit).
     // Note: if the socket is non-blocking then this code will actually block until
     // there's enough memory to do the write, but by this stage we have already
     // committed to being able to write the data.
     err_t err;
-    for (int i = 0; i < 200; ++i) {
+    mp_uint_t write_start = mp_hal_ticks_ms();
+    for (;;) {
         err = tcp_write(socket->pcb.tcp, buf, write_len, TCP_WRITE_FLAG_COPY);
         if (err != ERR_MEM) {
             break;
@@ -807,8 +809,11 @@ static mp_uint_t lwip_tcp_send(lwip_socket_obj_t *socket, const byte *buf, mp_ui
         if (err != ERR_OK) {
             break;
         }
+        if (mp_hal_ticks_ms() - write_start > 10000U) {
+            break;
+        }
         MICROPY_PY_LWIP_EXIT
-        mp_hal_delay_ms(50);
+        poll_sockets();
         MICROPY_PY_LWIP_REENTER
     }
 
@@ -1181,6 +1186,12 @@ static mp_obj_t lwip_socket_accept(mp_obj_t self_in) {
     tcp_err(socket2->pcb.tcp, _lwip_tcp_error);
     tcp_recv(socket2->pcb.tcp, _lwip_tcp_recv);
     tcp_accepted(listener);
+
+    #if LWIP_VERSION_MAJOR >= 2
+    if (socket2->pcb.tcp->refused_data != NULL) {
+        tcp_process_refused_data(socket2->pcb.tcp);
+    }
+    #endif
 
     MICROPY_PY_LWIP_EXIT
 
@@ -1679,10 +1690,12 @@ static mp_uint_t lwip_socket_ioctl(mp_obj_t self_in, mp_uint_t request, uintptr_
             case MOD_NETWORK_SOCK_STREAM: {
                 // Deregister callback (pcb.tcp is set to NULL below so must deregister now)
                 tcp_arg(socket->pcb.tcp, NULL);
-                tcp_err(socket->pcb.tcp, NULL);
-                tcp_recv(socket->pcb.tcp, NULL);
 
                 if (socket->state != STATE_LISTENING) {
+                    // A listening pcb is a smaller struct without these callbacks.
+                    tcp_err(socket->pcb.tcp, NULL);
+                    tcp_recv(socket->pcb.tcp, NULL);
+
                     // Schedule a callback to abort the connection if it's not cleanly closed after
                     // the given timeout.  The callback must be set before calling tcp_close since
                     // the latter may free the pcb; if it doesn't then the callback will be active.

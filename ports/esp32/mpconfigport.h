@@ -162,6 +162,7 @@
 #define MICROPY_PY_MACHINE_I2S_FINALISER    (1)
 #define MICROPY_PY_MACHINE_I2S_CONSTANT_RX  (I2S_DIR_RX)
 #define MICROPY_PY_MACHINE_I2S_CONSTANT_TX  (I2S_DIR_TX)
+#define MICROPY_PY_MACHINE_I2S_MCK          (1)
 #define MICROPY_PY_MACHINE_UART             (1)
 #define MICROPY_PY_MACHINE_UART_INCLUDEFILE "ports/esp32/machine_uart.c"
 #define MICROPY_PY_MACHINE_UART_SENDBREAK   (1)
@@ -221,22 +222,16 @@
 #define MICROPY_PY_NETWORK_WLAN_CSI_DEFAULT_BUFFER_SIZE (16)
 #endif
 #endif
+#ifndef MICROPY_PY_NETWORK_WPA_ENTERPRISE
+#define MICROPY_PY_NETWORK_WPA_ENTERPRISE   (0)
+#endif
+#if MICROPY_PY_NETWORK_WPA_ENTERPRISE
+#ifndef MICROPY_PY_NETWORK_WPA_ENTERPRISE_EAP_TLS_EXPERIMENTAL
+#define MICROPY_PY_NETWORK_WPA_ENTERPRISE_EAP_TLS_EXPERIMENTAL   (0)
+#endif
+#endif
 #ifndef MICROPY_HW_ENABLE_SDCARD
 #define MICROPY_HW_ENABLE_SDCARD            (1)
-#endif
-#ifndef MICROPY_HW_SDMMC_DEFAULT_SLOT
-#if CONFIG_IDF_TARGET_ESP32P4
-#define MICROPY_HW_SDMMC_DEFAULT_SLOT       (0)
-#else
-#define MICROPY_HW_SDMMC_DEFAULT_SLOT       (1)
-#endif
-#endif
-#ifndef MICROPY_HW_SDMMC_DEFAULT_WIDTH
-#if CONFIG_IDF_TARGET_ESP32P4
-#define MICROPY_HW_SDMMC_DEFAULT_WIDTH      (4)
-#else
-#define MICROPY_HW_SDMMC_DEFAULT_WIDTH      (1)
-#endif
 #endif
 #define MICROPY_HW_SOFTSPI_MIN_DELAY        (0)
 #define MICROPY_HW_SOFTSPI_MAX_BAUDRATE     (esp_rom_get_cpu_ticks_per_us() * 1000000 / 200) // roughly
@@ -249,6 +244,9 @@
 #define MICROPY_PY_BLUETOOTH_RANDOM_ADDR    (1)
 #ifndef MICROPY_PY_ESP32_PCNT
 #define MICROPY_PY_ESP32_PCNT               (SOC_PCNT_SUPPORTED)
+#endif
+#ifndef MICROPY_PY_ESP32_RMTRX
+#define MICROPY_PY_ESP32_RMTRX              (SOC_RMT_SUPPORTED)
 #endif
 
 // fatfs configuration
@@ -333,7 +331,17 @@
 
 #define MICROPY_MAKE_POINTER_CALLABLE(p) ((void *)((mp_uint_t)(p)))
 #if SOC_CPU_IDRAM_SPLIT_USING_PMP && !CONFIG_ESP_SYSTEM_PMP_IDRAM_SPLIT
-// On targets with this configuration all RAM is executable so no need for a custom commit function.
+// On targets with this configuration (C2,C5,C6,P4) all internal memory is executable (provided mapped via IRAM region)
+// and the default malloc() returns IRAM addresses by default.
+//
+// Exceptions:
+// - PSRAM on C5 & P4 which is a known issue, native code will fail to execute from heaps in PSRAM but works if heap
+//   is in internal memory
+#if CONFIG_IDF_TARGET_ESP32C2
+// - ESP32-C2. The default malloc() behaviour returns DRAM addresses unlike the other SoCs, so we need to explicitly
+//   request executable RAM.
+#define MP_PLAT_ALLOC_HEAP(size) heap_caps_malloc(size, MALLOC_CAP_EXEC)
+#endif // CONFIG_IDF_TARGET_ESP32C2
 #else
 void *esp_native_code_commit(void *, size_t, void *);
 #define MP_PLAT_COMMIT_EXEC(buf, len, reloc) esp_native_code_commit(buf, len, reloc)
@@ -423,6 +431,10 @@ typedef long mp_off_t;
 
 #ifndef MICROPY_BOARD_STARTUP
 #define MICROPY_BOARD_STARTUP boardctrl_startup
+#endif
+
+#ifndef MICROPY_BOARD_FROZEN_BOOT_FILE
+#define MICROPY_BOARD_FROZEN_BOOT_FILE "_boot.py"
 #endif
 
 void boardctrl_startup(void);

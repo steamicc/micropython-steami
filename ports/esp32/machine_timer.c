@@ -42,6 +42,14 @@
 #error "machine.Timer requires MICROPY_ENABLE_FINALISER."
 #endif
 
+// SOC_TIMER_GROUP_TOTAL_TIMERS was removed from soc_caps.h in IDF v6. Fall
+// back to the number of timer groups times the GPTimers per group, from the
+// timer LL driver.
+#ifndef SOC_TIMER_GROUP_TOTAL_TIMERS
+#include "hal/timer_periph.h"
+#define SOC_TIMER_GROUP_TOTAL_TIMERS (TIMG_LL_GET(INST_NUM) * TIMG_LL_GET(GPTIMERS_PER_INST))
+#endif
+
 #define TIMER_CLK_SRC GPTIMER_CLK_SRC_DEFAULT
 #define TIMER_DIVIDER  8
 
@@ -370,7 +378,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(machine_timer_value_obj, machine_timer_value);
 
 static void machine_timer_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t kind) {
     machine_timer_obj_t *self = self_in;
-    qstr mode = self->repeat ? MP_QSTR_ONE_SHOT : MP_QSTR_PERIODIC;
+    qstr mode = self->repeat ? MP_QSTR_PERIODIC : MP_QSTR_ONE_SHOT;
     uint64_t period = self->period / (machine_timer_freq_hz(self) / 1000); // convert to ms
     mp_printf(print, "Timer(%d, mode=%q, period=%lu)", self->id, mode, period);
 }
