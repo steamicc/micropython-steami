@@ -67,6 +67,7 @@ endif()
 
 set(MICROPY_SOURCE_PORT
     main.c
+    fatfs_port.c
     help.c
     machine_i2c.c
     machine_spi.c
@@ -81,7 +82,11 @@ set(MICROPY_SOURCE_PORT
     zephyr_device.c
     zephyr_storage.c
     zephyr_filesystem.c
+    zephyr_display.c
+    zephyr_regulator.c
     mpthreadport.c
+    zephyr_device_api_kind.c
+    zephyr_pinctrl.c
 )
 list(TRANSFORM MICROPY_SOURCE_PORT PREPEND ${MICROPY_PORT_DIR}/)
 
@@ -160,6 +165,7 @@ zephyr_library_include_directories(
     ${MICROPY_PORT_DIR}
     ${MICROPY_INC_USERMOD}
     ${CMAKE_CURRENT_BINARY_DIR}
+    ${DTS_ROOT_SYSTEM_INCLUDE_DIRS}
 )
 
 zephyr_library_compile_options(
@@ -174,10 +180,16 @@ zephyr_library_compile_definitions(
     MICROPY_VFS_FAT=$<BOOL:${CONFIG_MICROPY_VFS_FAT}>
     MICROPY_VFS_LFS1=$<BOOL:${CONFIG_MICROPY_VFS_LFS1}>
     MICROPY_VFS_LFS2=$<BOOL:${CONFIG_MICROPY_VFS_LFS2}>
+    LFS1_NO_MALLOC LFS1_NO_DEBUG LFS1_NO_WARN LFS1_NO_ERROR LFS1_NO_ASSERT
+    LFS2_NO_MALLOC LFS2_NO_DEBUG LFS2_NO_WARN LFS2_NO_ERROR LFS2_NO_ASSERT
 )
 
 zephyr_library_sources(${MICROPY_SOURCE_QSTR})
 zephyr_library_link_libraries(kernel)
+
+if (CONFIG_MICROPY_ROM_TEXT_COMPRESSION)
+    set(MICROPY_ROM_TEXT_COMPRESSION ON)
+endif()
 
 include(${MICROPY_DIR}/py/mkrules.cmake)
 
@@ -185,9 +197,69 @@ add_dependencies(BUILD_VERSION_HEADER zephyr_generated_headers)
 add_dependencies(${MICROPY_TARGET} zephyr_generated_headers)
 
 target_sources(app PRIVATE
-    src/zephyr_start.c
     src/zephyr_getchar.c
     src/usbd.c
 )
 
 target_link_libraries(app PRIVATE ${MICROPY_TARGET})
+
+if (CONFIG_MICROPY_DYNAMIC_PINCTRL)
+    if (CONFIG_MICROPY_DYNAMIC_PINCTRL_GENERATE_PINMUX AND NOT CONFIG_MICROPY_DYNAMIC_PINCTRL_CUSTOM_GENERATOR)
+
+        find_file(
+            MICROPY_DYNAMIC_PINCTRL_HEADER_FOUND
+            ${CONFIG_MICROPY_DYNAMIC_PINCTRL_HEADER}
+            ${DTS_ROOT_SYSTEM_INCLUDE_DIRS}
+        )
+
+        set(MICROPY_GENERATED_DYNAMIC_PINCTRL "${CMAKE_CURRENT_BINARY_DIR}/generated_dynamic_pinctrl.h")
+
+        string(REPLACE ";" ";-I;" DTS_ROOT_SYSTEM_INCLUDE_DIRS_STRING "-I${DTS_ROOT_SYSTEM_INCLUDE_DIRS}")
+
+        # Executed at configuration time to dump all the pinmux #define macros into a variable
+        execute_process(
+            COMMAND ${CMAKE_C_COMPILER}
+                ${DTS_ROOT_SYSTEM_INCLUDE_DIRS_STRING}
+                -dM -E ${MICROPY_DYNAMIC_PINCTRL_HEADER_FOUND}
+            OUTPUT_VARIABLE MICROPY_PROCESSED_DYNAMIC_PINCTRL_HEADER_DATA
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+
+        # Parse defines via regex to identify the defines that are pinmux defines
+        message("Using regex: ${CONFIG_MICROPY_DYNAMIC_PINCTRL_REGEX} for PinCtrl module generation")
+        string(REGEX MATCHALL ${CONFIG_MICROPY_DYNAMIC_PINCTRL_REGEX} MICROPY_PROCESSED_DYNAMIC_PINCTRL_HEADER_DATA_REGEXED ${MICROPY_PROCESSED_DYNAMIC_PINCTRL_HEADER_DATA})
+
+        add_custom_command(
+            OUTPUT
+                ${MICROPY_GENERATED_DYNAMIC_PINCTRL}
+            DEPENDS ${MICROPY_DYNAMIC_PINCTRL_HEADER_FOUND}
+            COMMAND python ${MICROPY_PORT_DIR}/dynamic_pinctrl/generate_dynamic_pinctrl.py ${MICROPY_GENERATED_DYNAMIC_PINCTRL} ${MICROPY_PROCESSED_DYNAMIC_PINCTRL_HEADER_DATA_REGEXED}
+        )
+
+        add_custom_target(
+            generate_dynamic_pinctrl_target
+            DEPENDS ${MICROPY_GENERATED_DYNAMIC_PINCTRL}
+        )
+
+        add_dependencies(${MICROPY_TARGET} generate_dynamic_pinctrl_target)
+
+    elseif (CONFIG_MICROPY_DYNAMIC_PINCTRL_GENERATE_PINMUX AND CONFIG_MICROPY_DYNAMIC_PINCTRL_CUSTOM_GENERATOR)
+
+        set(MICROPY_GENERATED_DYNAMIC_PINCTRL "${CMAKE_CURRENT_BINARY_DIR}/generated_dynamic_pinctrl.h")
+
+        add_custom_command(
+            OUTPUT
+                ${MICROPY_GENERATED_DYNAMIC_PINCTRL}
+            DEPENDS ${CONFIG_MICROPY_DYNAMIC_PINCTRL_HEADER}
+            COMMAND python ${MICROPY_PORT_DIR}/${CONFIG_MICROPY_DYNAMIC_PINCTRL_SCRIPT} ${MICROPY_GENERATED_DYNAMIC_PINCTRL} ${CONFIG_MICROPY_DYNAMIC_PINCTRL_HEADER} ${CONFIG_MICROPY_DYNAMIC_PINCTRL_ARG}
+        )
+
+        add_custom_target(
+            generate_dynamic_pinctrl_target
+            DEPENDS ${MICROPY_GENERATED_DYNAMIC_PINCTRL}
+        )
+
+        add_dependencies(${MICROPY_TARGET} generate_dynamic_pinctrl_target)
+
+    endif()
+endif()

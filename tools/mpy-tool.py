@@ -25,6 +25,7 @@
 # THE SOFTWARE.
 
 import io
+import math
 import struct
 import sys
 from binascii import hexlify
@@ -348,6 +349,14 @@ class Opcode:
         self.extra_arg = extra_arg
 
 
+def float_to_c(f):
+    if math.isnan(f):
+        return "NAN"
+    if math.isinf(f):
+        return "INFINITY" if f > 0 else "-INFINITY"
+    return "%.16g" % f
+
+
 # This definition of a small int covers all possible targets, in the sense that every
 # target can encode as a small int, an integer that passes this test.  The minimum is set
 # by MICROPY_OBJ_REPR_B on a 16-bit machine, where there are 14 bits for the small int.
@@ -541,21 +550,26 @@ def extract_prelude(bytecode, ip):
 
 
 class QStrType:
-    def __init__(self, str):
+    def __init__(self, str, is_static):
         self.str = str
-        self.qstr_esc = qstrutil.qstr_escape(self.str)
-        self.qstr_id = "MP_QSTR_" + self.qstr_esc
+        self.is_static = is_static
+        if str is None:
+            self.qstr_esc = None
+            self.qstr_id = "MP_QSTRnull"
+        else:
+            self.qstr_esc = qstrutil.qstr_escape(self.str)
+            self.qstr_id = "MP_QSTR_" + self.qstr_esc
 
 
 class GlobalQStrList:
     def __init__(self):
         # Initialise global list of qstrs with static qstrs
-        self.qstrs = [None]  # MP_QSTRnull should never be referenced
+        self.qstrs = [QStrType(None, True)]
         for n in qstrutil.static_qstr_list:
-            self.qstrs.append(QStrType(n))
+            self.qstrs.append(QStrType(n, True))
 
     def add(self, s):
-        q = QStrType(s)
+        q = QStrType(s, False)
         self.qstrs.append(q)
         return q
 
@@ -563,8 +577,8 @@ class GlobalQStrList:
         return self.qstrs[i]
 
     def find_by_str(self, s):
-        for q in self.qstrs:
-            if q is not None and q.str == s:
+        for q in self.qstrs[1:]:
+            if q.str == s:
                 return q
         return None
 
@@ -679,9 +693,9 @@ class CompiledModule:
         print("arch:", arch_name)
         if self.header[2] & MP_NATIVE_ARCH_FLAGS_PRESENT != 0:
             print("arch_flags:", hex(self.arch_flags))
-        print("qstr_table[%u]:" % len(self.qstr_table))
+        print("qstr_table[%u] (* for static qstrs):" % len(self.qstr_table))
         for q in self.qstr_table:
-            print("    %s" % q.str)
+            print("    {!r} {}".format(q.str, "*" if q.is_static else ""))
         print("obj_table:", self.obj_table)
         self.raw_code.disassemble()
 
@@ -793,25 +807,25 @@ class CompiledModule:
                 "#if MICROPY_OBJ_REPR == MICROPY_OBJ_REPR_A || MICROPY_OBJ_REPR == MICROPY_OBJ_REPR_B"
             )
             print(
-                "static const mp_obj_float_t %s = {{&mp_type_float}, (mp_float_t)%.16g};"
-                % (obj_name, obj)
+                "static const mp_obj_float_t %s = {{&mp_type_float}, (mp_float_t)%s};"
+                % (obj_name, float_to_c(obj))
             )
             print("#define %s MP_ROM_PTR(&%s)" % (macro_name, obj_name))
             print("#elif MICROPY_OBJ_REPR == MICROPY_OBJ_REPR_C")
             n = struct.unpack("<I", struct.pack("<f", obj))[0]
-            n = ((n & ~0x3) | 2) + 0x80800000
+            n = (((n & ~0x3) | 2) + 0x80800000) & 0xFFFFFFFF
             print("#define %s ((mp_rom_obj_t)(0x%08x))" % (macro_name, n))
             print("#elif MICROPY_OBJ_REPR == MICROPY_OBJ_REPR_D")
             n = struct.unpack("<Q", struct.pack("<d", obj))[0]
-            n += 0x8004000000000000
+            n = (n + 0x8004000000000000) & 0xFFFFFFFFFFFFFFFF
             print("#define %s ((mp_rom_obj_t)(0x%016x))" % (macro_name, n))
             print("#endif")
             const_obj_content += 3 * 4
             return macro_name
         elif isinstance(obj, complex):
             print(
-                "static const mp_obj_complex_t %s = {{&mp_type_complex}, (mp_float_t)%.16g, (mp_float_t)%.16g};"
-                % (obj_name, obj.real, obj.imag)
+                "static const mp_obj_complex_t %s = {{&mp_type_complex}, (mp_float_t)%s, (mp_float_t)%s};"
+                % (obj_name, float_to_c(obj.real), float_to_c(obj.imag))
             )
             return "MP_ROM_PTR(&%s)" % obj_name
         elif type(obj) is tuple:
@@ -1185,7 +1199,7 @@ class RawCodeBytecode(RawCode):
         print("    ", end="")
         for b in bc[self.offset_source_info : self.offset_line_info]:
             print("0x%02x," % b, end="")
-        print(" // names: %s" % ", ".join(self.qstr_table[i].str for i in self.names))
+        print(" // names: %s" % ", ".join(str(self.qstr_table[i].str) for i in self.names))
 
         print("    ", end="")
         for b in bc[self.offset_line_info : self.offset_opcodes]:
@@ -1593,7 +1607,7 @@ def freeze_mpy(firmware_qstr_idents, compiled_modules):
     new = {}
     for q in global_qstrs.qstrs:
         # don't add duplicates that are already in the firmware
-        if q is None or q.qstr_esc in firmware_qstr_idents or q.qstr_esc in new:
+        if q.qstr_esc is None or q.qstr_esc in firmware_qstr_idents or q.qstr_esc in new:
             continue
         new[q.qstr_esc] = (len(new), q.qstr_esc, q.str, bytes_cons(q.str, "utf8"))
     # Sort by string value (because this is a sorted pool).
@@ -1618,6 +1632,7 @@ def freeze_mpy(firmware_qstr_idents, compiled_modules):
         print()
 
     print("#if MICROPY_PY_BUILTINS_FLOAT")
+    print("#include <math.h>")
     print("typedef struct _mp_obj_float_t {")
     print("    mp_obj_base_t base;")
     print("    mp_float_t value;")

@@ -42,23 +42,32 @@
 #include "extmod/vfs.h"
 
 // mbedtls_time_t
+// Include version.h first so MBEDTLS_VERSION_MAJOR is available for the
+// conditional RNG includes below (works for mbedtls 2.x, 3.x and 4.x).
+#include "mbedtls/version.h"
+
+#if MBEDTLS_VERSION_MAJOR < 4
+// mbedtls 3.x and below: explicit entropy/ctr_drbg contexts
+// are required for the RNG fed into ssl_config_defaults / ctr_drbg_seed.
+#include "mbedtls/entropy.h"
+#include "mbedtls/ctr_drbg.h"
+#else
+// mbedtls 4.x: RNG is provided internally by PSA Crypto, so
+// entropy/ctr_drbg are gone. psa_crypto_init() (called below) sets it up.
+#include "psa/crypto.h"
+#endif
+
 #include "mbedtls/platform.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/pk.h"
-#include "mbedtls/entropy.h"
-#include "mbedtls/ctr_drbg.h"
 #ifdef MBEDTLS_SSL_PROTO_DTLS
 #include "mbedtls/timing.h"
 #endif
 #include "mbedtls/debug.h"
 #include "mbedtls/error.h"
 #include "mbedtls/ssl_ciphersuites.h"
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
 #include "mbedtls/build_info.h"
-#else
-#include "mbedtls/version.h"
-#endif
 #if MICROPY_PY_SSL_ECDSA_SIGN_ALT
 #include "mbedtls/ecdsa.h"
 #include "mbedtls/asn1.h"
@@ -84,8 +93,10 @@
 // This corresponds to an SSLContext object.
 typedef struct _mp_obj_ssl_context_t {
     mp_obj_base_t base;
+    #if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
+    #endif
     mbedtls_ssl_config conf;
     mbedtls_x509_crt cacert;
     mbedtls_x509_crt cert;
@@ -217,14 +228,27 @@ static inline void store_active_context(mp_obj_ssl_context_t *ssl_context) {
     #endif
 }
 
+static mp_uint_t ssl_socket_close_transport(mp_obj_ssl_socket_t *ssl_socket, int *error_code) {
+    mp_obj_t transport = ssl_socket->sock;
+
+    // Clear the active SSL context.
+    store_active_context(NULL);
+
+    // Already closed socket, do nothing.
+    if (transport == MP_OBJ_NULL) {
+        return 0;
+    }
+
+    // Detach the transport before cleanup so repeated closes are harmless.
+    ssl_socket->sock = MP_OBJ_NULL;
+
+    // Release TLS state before forwarding close to the owned transport.
+    mbedtls_ssl_free(&ssl_socket->ssl);
+    return mp_get_stream(transport)->ioctl(transport, MP_STREAM_CLOSE, 0, error_code);
+}
+
 static void ssl_check_async_handshake_failure(mp_obj_ssl_socket_t *sslsock, int *errcode) {
-    if (
-        #if MBEDTLS_VERSION_NUMBER >= 0x03000000
-        (*errcode < 0) && (mbedtls_ssl_is_handshake_over(&sslsock->ssl) == 0) && (*errcode != MBEDTLS_ERR_SSL_CONN_EOF)
-        #else
-        (*errcode < 0) && (*errcode != MBEDTLS_ERR_SSL_CONN_EOF)
-        #endif
-        ) {
+    if ((*errcode < 0) && (mbedtls_ssl_is_handshake_over(&sslsock->ssl) == 0) && (*errcode != MBEDTLS_ERR_SSL_CONN_EOF)) {
         // Asynchronous handshake is done by mbdetls_ssl_read/write.  If the return code is
         // MBEDTLS_ERR_XX (i.e < 0) and the handshake is not done due to a handshake failure,
         // then notify peer with proper error code and raise local error with mbedtls_raise_error.
@@ -245,14 +269,16 @@ static void ssl_check_async_handshake_failure(mp_obj_ssl_socket_t *sslsock, int 
             // The length of the string written (not including the terminated nul byte),
             // or a negative err code.
             if (ret > 0) {
-                sslsock->sock = MP_OBJ_NULL;
-                mbedtls_ssl_free(&sslsock->ssl);
+                // Close the transport while preserving the certificate error.
+                int close_error_code = 0;
+                ssl_socket_close_transport(sslsock, &close_error_code);
                 mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("%s"), xcbuf);
             }
         }
 
-        sslsock->sock = MP_OBJ_NULL;
-        mbedtls_ssl_free(&sslsock->ssl);
+        // Close the transport while preserving the TLS error.
+        int close_error_code = 0;
+        ssl_socket_close_transport(sslsock, &close_error_code);
         mbedtls_raise_error(*errcode);
     }
 }
@@ -288,8 +314,10 @@ static mp_obj_t ssl_context_make_new(const mp_obj_type_t *type_in, size_t n_args
 
     // Initialise mbedTLS state.
     mbedtls_ssl_config_init(&self->conf);
+    #if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_entropy_init(&self->entropy);
     mbedtls_ctr_drbg_init(&self->ctr_drbg);
+    #endif
     mbedtls_x509_crt_init(&self->cacert);
     mbedtls_x509_crt_init(&self->cert);
     mbedtls_pk_init(&self->pkey);
@@ -315,6 +343,12 @@ static mp_obj_t ssl_context_make_new(const mp_obj_type_t *type_in, size_t n_args
     psa_crypto_init();
     #endif
 
+    #if MBEDTLS_VERSION_MAJOR >= 4
+    // mbedtls 4.x: PSA Crypto owns the RNG, ssl_config_defaults pulls from it
+    // internally -- no entropy/ctr_drbg seeding required.
+    int ret = mbedtls_ssl_config_defaults(&self->conf, endpoint,
+        transport, MBEDTLS_SSL_PRESET_DEFAULT);
+    #else
     const byte seed[] = "mpy";
     int ret = mbedtls_ctr_drbg_seed(&self->ctr_drbg, mbedtls_entropy_func, &self->entropy, seed, sizeof(seed));
     if (ret != 0) {
@@ -323,6 +357,7 @@ static mp_obj_t ssl_context_make_new(const mp_obj_type_t *type_in, size_t n_args
 
     ret = mbedtls_ssl_config_defaults(&self->conf, endpoint,
         transport, MBEDTLS_SSL_PRESET_DEFAULT);
+    #endif
     if (ret != 0) {
         mbedtls_raise_error(ret);
     }
@@ -334,7 +369,9 @@ static mp_obj_t ssl_context_make_new(const mp_obj_type_t *type_in, size_t n_args
     }
     mbedtls_ssl_conf_authmode(&self->conf, self->authmode);
     mbedtls_ssl_conf_verify(&self->conf, &ssl_sock_cert_verify, self);
+    #if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_ssl_conf_rng(&self->conf, mbedtls_ctr_drbg_random, &self->ctr_drbg);
+    #endif
     #ifdef MBEDTLS_DEBUG_C
     mbedtls_ssl_conf_dbg(&self->conf, mbedtls_debug, NULL);
     #endif
@@ -343,7 +380,11 @@ static mp_obj_t ssl_context_make_new(const mp_obj_type_t *type_in, size_t n_args
     self->is_dtls_server = (protocol == MP_PROTOCOL_DTLS_SERVER);
     if (self->is_dtls_server) {
         mbedtls_ssl_cookie_init(&self->cookie_ctx);
+        #if MBEDTLS_VERSION_MAJOR >= 4
+        ret = mbedtls_ssl_cookie_setup(&self->cookie_ctx);
+        #else
         ret = mbedtls_ssl_cookie_setup(&self->cookie_ctx, mbedtls_ctr_drbg_random, &self->ctr_drbg);
+        #endif
         if (ret != 0) {
             mbedtls_raise_error(ret);
         }
@@ -425,8 +466,10 @@ static mp_obj_t ssl_context___del__(mp_obj_t self_in) {
     mbedtls_pk_free(&self->pkey);
     mbedtls_x509_crt_free(&self->cert);
     mbedtls_x509_crt_free(&self->cacert);
+    #if MBEDTLS_VERSION_MAJOR < 4
     mbedtls_ctr_drbg_free(&self->ctr_drbg);
     mbedtls_entropy_free(&self->entropy);
+    #endif
     mbedtls_ssl_config_free(&self->conf);
     #ifdef MBEDTLS_SSL_DTLS_HELLO_VERIFY
     if (self->is_dtls_server) {
@@ -483,11 +526,11 @@ static MP_DEFINE_CONST_FUN_OBJ_2(ssl_context_set_ciphers_obj, ssl_context_set_ci
 static void ssl_context_load_key(mp_obj_ssl_context_t *self, mp_obj_t key_obj, mp_obj_t cert_obj) {
     size_t key_len;
     const unsigned char *key = asn1_get_data(key_obj, &key_len);
-    int ret;
-    #if MBEDTLS_VERSION_NUMBER >= 0x03000000
-    ret = mbedtls_pk_parse_key(&self->pkey, key, key_len, NULL, 0, mbedtls_ctr_drbg_random, &self->ctr_drbg);
+    #if MBEDTLS_VERSION_MAJOR >= 4
+    // mbedtls 4.x: RNG parameters removed, PSA Crypto handles blinding.
+    int ret = mbedtls_pk_parse_key(&self->pkey, key, key_len, NULL, 0);
     #else
-    ret = mbedtls_pk_parse_key(&self->pkey, key, key_len, NULL, 0);
+    int ret = mbedtls_pk_parse_key(&self->pkey, key, key_len, NULL, 0, mbedtls_ctr_drbg_random, &self->ctr_drbg);
     #endif
     if (ret != 0) {
         mbedtls_raise_error(MBEDTLS_ERR_PK_BAD_INPUT_DATA); // use general error for all key errors
@@ -966,15 +1009,8 @@ static mp_uint_t socket_ioctl(mp_obj_t o_in, mp_uint_t request, uintptr_t arg, i
     mp_obj_t sock = self->sock;
 
     if (request == MP_STREAM_CLOSE) {
-        // Clear the SSL context.
-        store_active_context(NULL);
-
-        if (sock == MP_OBJ_NULL) {
-            // Already closed socket, do nothing.
-            return 0;
-        }
-        self->sock = MP_OBJ_NULL;
-        mbedtls_ssl_free(&self->ssl);
+        // Release TLS state and close the owned transport exactly once.
+        return ssl_socket_close_transport(self, errcode);
     } else if (request == MP_STREAM_POLL) {
         if (sock == MP_OBJ_NULL || self->last_error != 0) {
             // Closed or error socket, return NVAL flag.

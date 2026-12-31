@@ -17,22 +17,48 @@ fi
 ########################################################################################
 # general helper functions
 
+function _ci_gcc_plugin_verify {
+    plugin=$($1 -print-file-name=plugin/include/gcc-plugin.h)
+    if [ -e "$plugin" ] ; then
+        echo "$1: plugin header at $plugin"
+    else
+        echo "$1: required plugin header not found"
+        return 1
+    fi
+}
+
+function _ci_gcc_plugin_setup {
+    if [ $# -eq 0 ]; then
+        GCC_VER=$(echo __GNUC__ | gcc -P -E -)
+        sudo apt-get install gcc-${GCC_VER}-plugin-dev
+        _ci_gcc_plugin_verify gcc
+    else
+        GCC_VER=$(echo __GNUC__ | ${1}-gcc -P -E -)
+        sudo apt-get install gcc-${GCC_VER}-plugin-dev-${1//_/-}
+        _ci_gcc_plugin_verify ${1}-gcc
+    fi
+}
+
 function ci_gcc_arm_setup {
     sudo apt-get update
     sudo apt-get install gcc-arm-none-eabi libnewlib-arm-none-eabi
     arm-none-eabi-gcc --version
+    _ci_gcc_plugin_verify arm-none-eabi-gcc
 }
 
 function ci_gcc_riscv_setup {
     sudo apt-get update
     sudo apt-get install gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf
     riscv64-unknown-elf-gcc --version
+    _ci_gcc_plugin_verify riscv64-unknown-elf-gcc
 }
 
 function ci_gcc_ppc64_setup {
     sudo apt-get update
     sudo apt-get install gcc-powerpc64le-linux-gnu libc6-dev-ppc64el-cross
+    _ci_gcc_plugin_setup powerpc64le-linux-gnu
     powerpc64le-linux-gnu-gcc --version
+    _ci_gcc_plugin_verify powerpc64le-linux-gnu-gcc
 }
 
 function ci_picotool_setup {
@@ -123,6 +149,7 @@ function ci_code_size_build {
             OUTFILE=$2
             IGNORE_ERRORS=$3
 
+            git restore ports/esp32/lockfiles/*  # esp32 port may update local lockfile
             git checkout --detach $COMMIT
             git submodule update --init $SUBMODULES
             git show -s
@@ -141,7 +168,7 @@ function ci_code_size_build {
         if _ci_is_git_merge "$COMPARISON"; then
             echo "BUILDING $(git log --oneline -1 --format='%s [merge of %h]' ${COMPARISON}^2)"
         else
-            echo "BUILDING $(git log --oneline -1 --formta='%s [%h]' ${COMPARISON})"
+            echo "BUILDING $(git log --oneline -1 --format='%s [%h]' ${COMPARISON})"
         fi > ~/size1
         code_size_build_step $COMPARISON ~/size1 false
     )
@@ -158,6 +185,7 @@ function ci_code_size_report {
 function ci_mpy_format_setup {
     sudo apt-get update
     sudo pip3 install pyelftools
+    _ci_gcc_plugin_setup
     python3 --version
 }
 
@@ -355,11 +383,36 @@ function ci_nrf_build {
 }
 
 ########################################################################################
+# ports/pic16bit
+
+function ci_pic16bit_setup {
+    # cribbed from https://github.com/marketplace/actions/setup-microchip-xc-compiler
+    sudo dpkg --add-architecture i386
+    sudo apt-get update
+    sudo apt-get install libc6:i386 libx11-6:i386 libxext6:i386 libstdc++6:i386 libexpat1:i386
+    INSTALLER=xc16-v2.10-full-install-linux64-installer.run
+    # cache action is used to keep a copy of the installer, save on download traffic
+    [ -e ./${INSTALLER} ] || wget --no-verbose https://ww1.microchip.com/downloads/aemDocuments/documents/DEV/ProductDocuments/SoftwareTools/${INSTALLER}
+    chmod +x ./${INSTALLER}
+    sudo ./${INSTALLER} --mode unattended --netservername localhost --prefix /opt/microchip/xc16/v2.10
+}
+
+function ci_pic16bit_build {
+    make ${MAKEOPTS} -C mpy-cross
+    make ${MAKEOPTS} -C ports/pic16bit submodules
+    make ${MAKEOPTS} -C ports/pic16bit
+}
+
+########################################################################################
 # ports/psoc-edge
 
 function ci_psoc_edge_setup {
     ci_gcc_arm_setup
-    sudo apt remove python3-packaging python3-jsonschema python3-cryptography
+    # installing edgeprotecttools requires uninstalling some default Python packages
+    # from the system, but then we need to reinstall pip so the binary is available
+    # (as on recent Ubuntu it's uninstalled with python3-packaging.)
+    sudo apt-get remove python3-packaging python3-jsonschema python3-cryptography
+    sudo apt-get install python3-pip
     sudo pip3 install edgeprotecttools
 }
 
@@ -436,6 +489,7 @@ function ci_qemu_build_arm_thumb_softfp {
 
 function ci_qemu_build_arm_thumb_hardfp {
     ci_qemu_build_arm_prepare
+    make BOARD=MPS2_AN500 ${MAKEOPTS} -C ports/qemu submodules
     make BOARD=MPS2_AN500 ${MAKEOPTS} -C ports/qemu test_full
 
     # Test building native .mpy with all ARM-M hardfp architectures.
@@ -627,7 +681,7 @@ CI_UNIX_OPTS_SYS_SETTRACE_STACKLESS=(
 )
 
 CI_UNIX_OPTS_QEMU_MIPS=(
-    CROSS_COMPILE=mips-linux-gnu-
+    CROSS_COMPILE=mips-buildroot-linux-gnu-
     VARIANT=coverage
     MICROPY_STANDALONE=1
 )
@@ -756,12 +810,20 @@ function ci_native_mpy_modules_clang_build {
     done
 }
 
+function ci_unix_minimal_setup {
+    _ci_gcc_plugin_setup
+}
+
 function ci_unix_minimal_build {
     make ${MAKEOPTS} -C ports/unix VARIANT=minimal
 }
 
 function ci_unix_minimal_run_tests {
     make -C ports/unix VARIANT=minimal test
+}
+
+function ci_unix_standard_setup {
+    _ci_gcc_plugin_setup
 }
 
 function ci_unix_standard_build {
@@ -806,13 +868,16 @@ function ci_unix_coverage_setup {
     pip3 install setuptools
     pip3 install pyelftools
     pip3 install ar
+    _ci_gcc_plugin_setup
     gcc --version
     python3 --version
 }
 
 function ci_unix_coverage_build {
+    # MICROPY_USE_COMPILER_PLUGIN=gcc here ensures that the plugin doesn't silently break everywhere
+    make ${MAKEOPTS} -C mpy-cross MICROPY_USE_COMPILER_PLUGIN=gcc
     # note: the coverage variant incorporates ../../examples/usercmodule, set in mpconfigvariant.mk
-    ci_unix_build_helper VARIANT=coverage
+    ci_unix_build_helper VARIANT=coverage MICROPY_USE_COMPILER_PLUGIN=gcc
     ci_unix_build_ffi_lib_helper gcc
 }
 
@@ -858,6 +923,7 @@ function ci_unix_32bit_setup {
     sudo dpkg --add-architecture i386
     sudo apt-get update
     sudo apt-get install gcc-i686-linux-gnu g++-i686-linux-gnu patchelf libffi-dev:i386
+    _ci_gcc_plugin_setup i686-linux-gnu
     python -m pip install pyelftools
     python -m pip install ar
     i686-linux-gnu-gcc --version
@@ -893,6 +959,10 @@ function ci_unix_longlong_build {
 
 function ci_unix_longlong_run_tests {
     ci_unix_run_tests_full_helper longlong
+}
+
+function ci_unix_float_setup {
+    _ci_gcc_plugin_setup
 }
 
 function ci_unix_float_build {
@@ -991,18 +1061,30 @@ function ci_unix_macos_run_tests {
     (cd tests && MICROPY_MICROPYTHON=../ports/unix/build-standard/micropython ./run-tests.py --exclude '(float_parse|float_parse_doubleprec|ffi_callback).py')
 }
 
+MIPS_TOOLCHAIN=mips32--glibc--stable-2025.08-1
+
 function ci_unix_qemu_mips_setup {
     sudo apt-get update
-    sudo apt-get install gcc-mips-linux-gnu g++-mips-linux-gnu libc6-mips-cross libltdl-dev
-    sudo apt-get install qemu-user-static
-    qemu-mips-static --version
+    sudo apt-get install libltdl-dev qemu-user-binfmt
+    MIPS_TARBALL=${MIPS_TOOLCHAIN}.tar.xz
+    # cache action is used to keep a copy of this tarball, save on download traffic
+    [ -e ${MIPS_TARBALL} ] || wget --no-verbose https://toolchains.bootlin.com/downloads/releases/toolchains/mips32/tarballs/${MIPS_TARBALL}
+    tar xf ${MIPS_TARBALL}
+    ./${MIPS_TOOLCHAIN}/bin/mips-buildroot-linux-gnu-gcc --version
+    _ci_gcc_plugin_verify ./${MIPS_TOOLCHAIN}/bin/mips-buildroot-linux-gnu-gcc
+    qemu-mips --version
+    # link the MIPS toolchain sysroot where qemu can find it
     sudo mkdir -p /usr/gnemul
-    sudo ln -s /usr/mips-linux-gnu /usr/gnemul/qemu-mips
+    sudo ln -s ${PWD}/${MIPS_TOOLCHAIN}/mips-buildroot-linux-gnu/sysroot /usr/gnemul/qemu-mips
+}
+
+function ci_unix_qemu_mips_path {
+    echo $(pwd)/${MIPS_TOOLCHAIN}/bin
 }
 
 function ci_unix_qemu_mips_build {
     ci_unix_build_helper "${CI_UNIX_OPTS_QEMU_MIPS[@]}"
-    ci_unix_build_ffi_lib_helper mips-linux-gnu-gcc
+    ci_unix_build_ffi_lib_helper mips-buildroot-linux-gnu-gcc
 }
 
 function ci_unix_qemu_mips_run_tests {
@@ -1015,8 +1097,9 @@ function ci_unix_qemu_mips_run_tests {
 function ci_unix_qemu_arm_setup {
     sudo apt-get update
     sudo apt-get install gcc-arm-linux-gnueabi g++-arm-linux-gnueabi libltdl-dev
-    sudo apt-get install qemu-user-static
-    qemu-arm-static --version
+    sudo apt-get install qemu-user-binfmt
+    _ci_gcc_plugin_setup arm-linux-gnueabi
+    qemu-arm --version
     sudo mkdir -p /usr/gnemul
     sudo ln -s /usr/arm-linux-gnueabi /usr/gnemul/qemu-arm
 }
@@ -1039,8 +1122,9 @@ function ci_unix_qemu_riscv64_setup {
     sudo apt-get install gcc-riscv64-linux-gnu g++-riscv64-linux-gnu libltdl-dev
     python3 -m pip install pyelftools
     python3 -m pip install ar
-    sudo apt-get install qemu-user-static
-    qemu-riscv64-static --version
+    sudo apt-get install qemu-user-binfmt
+    qemu-riscv64 --version
+    _ci_gcc_plugin_setup riscv64-linux-gnu
     sudo mkdir -p /usr/gnemul
     sudo ln -s /usr/riscv64-linux-gnu /usr/gnemul/qemu-riscv64
 }
@@ -1064,12 +1148,13 @@ function ci_unix_qemu_riscv64_run_tests {
 function ci_unix_qemu_loong64_setup {
     sudo apt-get update
     sudo apt-get install gcc-14-loongarch64-linux-gnu g++-14-loongarch64-linux-gnu libc6-loong64-cross libltdl-dev
-    sudo apt-get install qemu-user-static
-    qemu-loongarch64-static --version
+    sudo apt-get install qemu-user-binfmt
+    qemu-loongarch64 --version
     sudo mkdir -p /usr/gnemul
     sudo ln -s /usr/loongarch64-linux-gnu /usr/gnemul/qemu-loongarch64
     sudo ln -s /usr/bin/loongarch64-linux-gnu-gcc-14 /usr/bin/loongarch64-linux-gnu-gcc
     sudo ln -s /usr/bin/loongarch64-linux-gnu-g++-14 /usr/bin/loongarch64-linux-gnu-g++
+    _ci_gcc_plugin_setup loongarch64-linux-gnu
 }
 
 function ci_unix_qemu_loong64_build {
@@ -1081,23 +1166,18 @@ function ci_unix_qemu_loong64_run_tests {
     # Issues with LOONG64 tests:
     # - thread/stress_aes.py takes around 90 seconds
     file ./ports/unix/build-coverage/micropython
-    # Loongarch64 isn't defined in the CI image's binfmt list.
-    cat << 'EOF' > ./ports/unix/build-coverage/micropython-runner
-#!/bin/sh
-MPY_PATH=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-qemu-loongarch64-static "$MPY_PATH"/micropython $@
-EOF
-    chmod +x ./ports/unix/build-coverage/micropython-runner
-    (cd tests && MICROPY_MICROPYTHON=../ports/unix/build-coverage/micropython-runner MICROPY_TEST_TIMEOUT=180 ./run-tests.py)
+    (cd tests && MICROPY_MICROPYTHON=../ports/unix/build-coverage/micropython MICROPY_TEST_TIMEOUT=180 ./run-tests.py)
 }
 
 function ci_unix_qemu_x64_setup {
     sudo apt-get update
     sudo apt-get install gcc-x86-64-linux-gnu g++-x86-64-linux-gnu libc6-amd64-cross libltdl-dev
-    sudo apt-get install qemu-user-static
+    sudo apt-get install qemu-user-binfmt
+    x86_64-linux-gnu-gcc --version
+    _ci_gcc_plugin_setup x86_64-linux-gnu
     python3 -m pip install pyelftools
     python3 -m pip install ar
-    qemu-x86_64-static --version
+    qemu-x86_64 --version
     sudo mkdir -p /usr/gnemul
     sudo ln -s /usr/x86_64-linux-gnu /usr/gnemul/qemu-x86_64
 }
@@ -1133,6 +1213,11 @@ function ci_unix_repr_b_run_tests {
 ########################################################################################
 # ports/webassembly
 
+CI_WEBASSEMBLY_OPTS_SANITIZE=(
+    CFLAGS_EXTRA="-fsanitize=address,undefined"
+    LDFLAGS_EXTRA="-fsanitize=address,undefined"
+)
+
 function ci_webassembly_setup {
     npm install terser
     git clone https://github.com/emscripten-core/emsdk.git
@@ -1143,10 +1228,24 @@ function ci_webassembly_build {
     source emsdk/emsdk_env.sh
     make ${MAKEOPTS} -C ports/webassembly VARIANT=pyscript submodules
     make ${MAKEOPTS} -C ports/webassembly VARIANT=pyscript
+    make ${MAKEOPTS} -C ports/webassembly VARIANT=browser
+    make ${MAKEOPTS} -C ports/webassembly VARIANT=browser NPM_VERSION=0.0.0 npm_pack
 }
 
 function ci_webassembly_run_tests {
     make -C ports/webassembly VARIANT=pyscript test_min
+    make -C ports/webassembly VARIANT=browser test
+}
+
+function ci_webassembly_sanitize_build {
+    source emsdk/emsdk_env.sh
+    make ${MAKEOPTS} -C mpy-cross
+    make ${MAKEOPTS} -C ports/webassembly VARIANT=browser submodules
+    make ${MAKEOPTS} -C ports/webassembly VARIANT=browser "${CI_WEBASSEMBLY_OPTS_SANITIZE[@]}"
+}
+
+function ci_webassembly_sanitize_run_tests {
+    make -C ports/webassembly VARIANT=browser "${CI_WEBASSEMBLY_OPTS_SANITIZE[@]}" test
 }
 
 ########################################################################################
@@ -1155,6 +1254,8 @@ function ci_webassembly_run_tests {
 function ci_windows_setup {
     sudo apt-get update
     sudo apt-get install gcc-mingw-w64 g++-mingw-w64
+    _ci_gcc_plugin_verify i686-w64-mingw32-gcc
+    _ci_gcc_plugin_verify x86_64-w64-mingw32-gcc
 }
 
 function ci_windows_build {
@@ -1167,9 +1268,9 @@ function ci_windows_build {
 ########################################################################################
 # ports/zephyr
 
-ZEPHYR_DOCKER_VERSION=v0.29.2
+ZEPHYR_DOCKER_VERSION=v0.30.0
 ZEPHYR_SDK_VERSION=1.0.1
-ZEPHYR_VERSION=v4.4.0
+ZEPHYR_VERSION=v4.5.0
 
 function ci_zephyr_setup {
     IMAGE=ghcr.io/zephyrproject-rtos/ci:${ZEPHYR_DOCKER_VERSION}

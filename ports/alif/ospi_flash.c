@@ -302,6 +302,7 @@ int ospi_flash_init(void) {
     mp_hal_delay_us(1000);
 
     // Configure the OSPI peripheral.
+    OSPI_INSTANCE instance = pin->peripheral_number == 0 ? OSPI_INSTANCE_0 : OSPI_INSTANCE_1;
     if (pin->peripheral_number == 0) {
         self->cfg.regs = (ssi_regs_t *)OSPI0_BASE;
         self->cfg.aes_regs = (aes_regs_t *)AES0_BASE;
@@ -316,7 +317,7 @@ int ospi_flash_init(void) {
     self->cfg.ddr_en = 0;
     self->cfg.wait_cycles = 0; // used only for ospi_xip_exit
     self->cfg.ospi_clock = 100000;  // use 100KHz for detection.
-    ospi_init(&self->cfg);
+    ospi_init(&self->cfg, instance);
 
     // Read the device ID.
     uint32_t jedec_id = ospi_flash_read_id_spi(self);
@@ -335,18 +336,20 @@ int ospi_flash_init(void) {
         return -1;
     }
 
-    // Switch to the higher frequency.
-    self->cfg.ospi_clock = set->freq_hz;
-    ospi_init(&self->cfg);
-
-    // Switch to octal mode if needed.
+    // Switch to octal mode if needed. This is done at the detection
+    // frequency, as the SPI-mode commands may not support the final one.
     if (set->flash_init != NULL) {
         set->flash_init(self);
+    }
 
-        // Check the device ID after switching mode.
-        if (ospi_flash_read_id(self) != set->jedec_id) {
-            return -1;
-        }
+    // Switch to the higher frequency.
+    self->cfg.ospi_clock = set->freq_hz;
+    ospi_init(&self->cfg, instance);
+    ospi_set_delays_ext(&self->cfg);
+
+    // Check the device ID after switching mode.
+    if (set->flash_init != NULL && ospi_flash_read_id(self) != set->jedec_id) {
+        return -1;
     }
 
     // Enter XIP mode.
@@ -364,7 +367,8 @@ int ospi_flash_xip_enter(ospi_flash_t *self) {
     if (!self->xip_active) {
         uint32_t irq_state = disable_irq();
         self->xip_active = true;
-        ospi_xip_enter_ext(&self->cfg, self->set->inst_len, self->set->xip_data_len,
+        ospi_xip_enter_ext(&self->cfg, self->set->cont_xfer,
+            self->set->inst_len, self->set->xip_data_len,
             self->set->read_command, self->set->read_command, self->set->read_dummy_cycles);
         enable_irq(irq_state);
     }

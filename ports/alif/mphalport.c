@@ -222,10 +222,12 @@ void mp_hal_pin_config(const machine_pin_obj_t *pin, uint32_t mode,
     // For INPUT/OUTPUT/OD modes, set the GPIO direction.
     switch (mode) {
         case MP_HAL_PIN_MODE_INPUT:
+            mp_hal_pin_enable_clock(pin);
             gpio_set_direction_input(pin->gpio, pin->pin);
             break;
         case MP_HAL_PIN_MODE_OUTPUT:
         case MP_HAL_PIN_MODE_OPEN_DRAIN:
+            mp_hal_pin_enable_clock(pin);
             gpio_set_direction_output(pin->gpio, pin->pin);
             break;
         default:
@@ -271,15 +273,6 @@ void mp_hal_generate_laa_mac(int idx, uint8_t buf[6]) {
 // A board can override this if needed
 MP_WEAK void mp_hal_get_mac(int idx, uint8_t buf[6]) {
     mp_hal_generate_laa_mac(idx, buf);
-}
-
-void mp_hal_get_mac_ascii(int idx, size_t chr_off, size_t chr_len, char *dest) {
-    static const char hexchr[16] = "0123456789ABCDEF";
-    uint8_t mac[6];
-    mp_hal_get_mac(idx, mac);
-    for (; chr_len; ++chr_off, --chr_len) {
-        *dest++ = hexchr[mac[chr_off >> 1] >> (4 * (1 - (chr_off & 1))) & 0xf];
-    }
 }
 
 void mp_hal_get_random(size_t n, uint8_t *buf) {

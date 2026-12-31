@@ -34,11 +34,19 @@
 #include "freertos/task.h"
 #include "esp_mac.h"
 #include "esp_sleep.h"
+#include "esp_idf_version.h"
 #include "esp_pm.h"
 
 #include "py/objtuple.h"
 #include "modmachine.h"
 #include "machine_rtc.h"
+
+// IDF v6 renamed esp_deep_sleep_enable_gpio_wakeup() (same args).
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+#define GPIO_WAKEUP_FUNC esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown
+#else
+#define GPIO_WAKEUP_FUNC esp_deep_sleep_enable_gpio_wakeup
+#endif
 
 #if SOC_TOUCH_SENSOR_SUPPORTED
 #define MICROPY_PY_MACHINE_TOUCH_PAD_ENTRY { MP_ROM_QSTR(MP_QSTR_TouchPad), MP_ROM_PTR(&machine_touchpad_type) },
@@ -98,19 +106,18 @@ static void mp_machine_set_freq(size_t n_args, const mp_obj_t *args) {
     if (freq != 80 && freq != 120) {
         mp_raise_ValueError(MP_ERROR_TEXT("frequency must be 80MHz or 120MHz"));
     }
+    #elif CONFIG_IDF_TARGET_ESP32H2
+    if (freq != 32 && freq != 48 && freq != 64 && freq != 96) {
+        mp_raise_ValueError(MP_ERROR_TEXT("frequency must be 32MHz, 48MHz, 64MHz or 96MHz"));
+    }
     #else
-    if (freq != 20 && freq != 40 && freq != 80
-        #if !(CONFIG_IDF_TARGET_ESP32H2)
-        && freq != 160
-        #endif
-        #if !(CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2)
+    if (freq != 20 && freq != 40 && freq != 80 && freq != 160
+        #if !(CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6)
         && freq != 240
         #endif
         ) {
         #if CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6
         mp_raise_ValueError(MP_ERROR_TEXT("frequency must be 20MHz, 40MHz, 80Mhz or 160MHz"));
-        #elif CONFIG_IDF_TARGET_ESP32H2
-        mp_raise_ValueError(MP_ERROR_TEXT("frequency must be 20MHz, 40MHz or 80Mhz"));
         #else
         mp_raise_ValueError(MP_ERROR_TEXT("frequency must be 20MHz, 40MHz, 80Mhz, 160MHz or 240MHz"));
         #endif
@@ -200,7 +207,7 @@ static void machine_sleep_helper(wake_type_t wake_type, size_t n_args, const mp_
 
         if (MACHINE_WAKE_DEEPSLEEP == wake_type) {
             #if SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
-            if (ESP_OK != esp_deep_sleep_enable_gpio_wakeup(
+            if (ESP_OK != GPIO_WAKEUP_FUNC(
                 machine_rtc_config.gpio_pins,
                 machine_rtc_config.gpio_level ? ESP_GPIO_WAKEUP_GPIO_HIGH : ESP_GPIO_WAKEUP_GPIO_LOW)) {
                 mp_raise_ValueError(MP_ERROR_TEXT("wake-up pin not supported"));
@@ -213,7 +220,7 @@ static void machine_sleep_helper(wake_type_t wake_type, size_t n_args, const mp_
 
     switch (wake_type) {
         case MACHINE_WAKE_SLEEP:
-            esp_light_sleep_start();
+            check_esp_err(esp_light_sleep_start());
             break;
         case MACHINE_WAKE_DEEPSLEEP:
             esp_deep_sleep_start();
@@ -326,9 +333,7 @@ static mp_obj_t machine_wake_pins(void) {
 
     // Only a few (~8) pins might cause wakeup.
     // Therefore, we calculate the required space in a first pass.
-    for (index = 0, len = 0; index < 64; index++) {
-        len += (status & (1ULL << index)) ? 1 : 0;
-    }
+    len = mp_popcount(status >> 32) + mp_popcount(status & 0xFFFFFFFF);
     if (len) {
         mp_obj_tuple_t *tuple = MP_OBJ_TO_PTR(mp_obj_new_tuple(len, NULL));
 

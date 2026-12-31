@@ -23,12 +23,14 @@ from test_utils import (
     test_instance_description,
     test_instance_epilog,
     test_directory_description,
+    Test,
     rm_f,
     normalize_newlines,
     set_injected_prologue,
     get_results_filename,
     convert_device_shortcut_to_real_device,
     get_test_instance,
+    create_test_list,
     create_test_report,
     FLAKY_REASON_PREFIX,
 )
@@ -146,6 +148,8 @@ platform_tests_to_skip = {
         "extmod/time_time_ns.py",  # RA fsp rtc function doesn't support nano sec info
     ),
     "rp2": (
+        # Skip tests that require IEEE compliance not provided (e.g., subnormal values)
+        "float/float2int_subnormal.py",
         # Skip thread tests that require more that 2 threads.
         "thread/stress_heap.py",
         "thread/thread_lock2.py",
@@ -216,8 +220,7 @@ error_reporting_tests_to_skip["none"] = error_reporting_tests_to_skip["terse"] +
 
 # Tests with known intermittent failures. These tests still run, but failures
 # are reclassified as "ignored" instead of "fail" so they don't affect the CI
-# exit code. Paths are relative to the tests/ directory (must match test_file
-# format used by run_one_test, which normalises backslashes to forward slashes).
+# exit code. Paths are relative to the tests/ directory.
 #
 # Values are (reason, platforms) tuples where platforms is None (all platforms)
 # or a tuple of sys.platform strings to restrict ignoring to those platforms.
@@ -230,96 +233,6 @@ flaky_tests_to_ignore = {
     "cmdline/repl_cont.py": ("REPL escaping on macOS", ("darwin",)),
     "extmod/time_time_ns.py": ("CI runner clock precision", None),
 }
-
-# These tests don't test float explicitly but rather use it to perform the test.
-tests_requiring_float = (
-    "extmod/asyncio_basic.py",
-    "extmod/asyncio_basic2.py",
-    "extmod/asyncio_cancel_task.py",
-    "extmod/asyncio_event.py",
-    "extmod/asyncio_fair.py",
-    "extmod/asyncio_gather.py",
-    "extmod/asyncio_gather_notimpl.py",
-    "extmod/asyncio_get_event_loop.py",
-    "extmod/asyncio_iterator_event.py",
-    "extmod/asyncio_lock.py",
-    "extmod/asyncio_task_done.py",
-    "extmod/asyncio_wait_for.py",
-    "extmod/asyncio_wait_for_fwd.py",
-    "extmod/asyncio_wait_for_linked_task.py",
-    "extmod/asyncio_wait_task.py",
-    "extmod/json_dumps_float.py",
-    "extmod/json_loads_float.py",
-    "extmod/random_extra_float.py",
-    "extmod/select_poll_eintr.py",
-    "extmod/tls_threads.py",
-    "extmod/uctypes_le_float.py",
-    "extmod/uctypes_native_float.py",
-    "extmod/uctypes_sizeof_float.py",
-    "extmod/vfs_rom.py",
-    "micropython/const_float.py",
-    "misc/rge_sm.py",
-    "ports/unix/ffi_float.py",
-    "ports/unix/ffi_float2.py",
-)
-
-# These tests don't test slice explicitly but rather use it to perform the test.
-tests_requiring_slice = (
-    "basics/builtin_range.py",
-    "basics/bytearray1.py",
-    "basics/class_super.py",
-    "basics/containment.py",
-    "basics/errno1.py",
-    "basics/fun_str.py",
-    "basics/generator1.py",
-    "basics/globals_del.py",
-    "basics/memoryview1.py",
-    "basics/memoryview_gc.py",
-    "basics/object1.py",
-    "basics/python34.py",
-    "basics/struct_endian.py",
-    "extmod/btree1.py",
-    "extmod/deflate_decompress.py",
-    "extmod/framebuf16.py",
-    "extmod/framebuf4.py",
-    "extmod/machine1.py",
-    "extmod/time_mktime.py",
-    "extmod/time_res.py",
-    "extmod/tls_sslcontext_ciphers.py",
-    "extmod/vfs_blockdev_invalid2.py",
-    "extmod/vfs_fat_fileio1.py",
-    "extmod/vfs_fat_finaliser.py",
-    "extmod/vfs_fat_more.py",
-    "extmod/vfs_fat_ramdisk.py",
-    "extmod/vfs_fat_ramdisklarge.py",
-    "extmod/vfs_lfs.py",
-    "extmod/vfs_rom.py",
-    "float/string_format_modulo.py",
-    "micropython/builtin_execfile.py",
-    "micropython/extreme_exc.py",
-    "micropython/heapalloc_fail_bytearray.py",
-    "micropython/heapalloc_fail_list.py",
-    "micropython/heapalloc_fail_memoryview.py",
-    "micropython/import_mpy_invalid.py",
-    "micropython/import_mpy_native.py",
-    "micropython/import_mpy_native_gc.py",
-    "micropython/ringio_big.py",
-    "misc/non_compliant.py",
-    "misc/rge_sm.py",
-)
-
-# Tests that require `import target_wiring` to work.
-tests_requiring_target_wiring = (
-    "extmod/machine_spi_rate.py",
-    "extmod/machine_uart_irq_txidle.py",
-    "extmod/machine_uart_tx.py",
-    "extmod_hardware/machine_can_timings.py",
-    "extmod_hardware/machine_encoder.py",
-    "extmod_hardware/machine_pwm.py",
-    "extmod_hardware/machine_uart_irq_break.py",
-    "extmod_hardware/machine_uart_irq_rx.py",
-    "extmod_hardware/machine_uart_irq_rxidle.py",
-)
 
 
 # unescape wanted regex chars and escape unwanted ones
@@ -452,28 +365,23 @@ def detect_target_wiring_script(pyb, args):
 
 
 tests_with_regex_output = [
-    base_path(file)
-    for file in (
-        "micropython/meminfo.py",
-        "basics/bytes_compare3.py",
-        "basics/builtin_help.py",
-        "basics/weakref_callback_exception.py",
-        "misc/sys_settrace_cov.py",
-        "net_inet/tls_text_errors.py",
-        "ports/unix/extra_coverage.py",
-        "thread/thread_exc2.py",
-        "ports/esp32/partition_ota.py",
-    )
+    "micropython/meminfo.py",
+    "basics/bytes_compare3.py",
+    "basics/builtin_help.py",
+    "basics/weakref_callback_exception.py",
+    "misc/sys_settrace_cov.py",
+    "net_inet/tls_text_errors.py",
+    "ports/unix/extra_coverage.py",
+    "thread/thread_exc2.py",
+    "ports/esp32/partition_ota.py",
 ]
 
 
-def run_micropython(
-    pyb, args, test_file, test_file_abspath, is_special=False, is_feature_check=False
-):
+def run_micropython(pyb, args, test, is_special=False, is_feature_check=False):
     had_crash = False
     if pyb is None:
         # run on PC
-        if test_file_abspath.startswith((base_path("cmdline/"), base_path("feature_check/"))):
+        if test.test_file().startswith(("cmdline/", "feature_check/")):
             # special handling for tests of the unix cmdline program
             is_special = True
 
@@ -481,7 +389,7 @@ def run_micropython(
             # check for any cmdline options needed for this test
             cmdlist = [MICROPYTHON]
             send_sigint = False
-            with open(test_file, "rb") as f:
+            with open(test.path(), "rb") as f:
                 for line in f:
                     if line.startswith(b"# cmdline:"):
                         # subprocess.check_output on Windows only accepts strings, not bytes
@@ -491,9 +399,12 @@ def run_micropython(
                     elif not line.startswith(b"#"):
                         break
 
+            # historically special tests have relied on tests/ being cwd
+            cwd = base_path()
+
             # run the test, possibly with redirected input
             try:
-                if os.path.basename(test_file).startswith("repl_"):
+                if os.path.basename(test.path()).startswith("repl_"):
                     # Need to use a PTY to test command line editing
                     try:
                         import pty
@@ -506,13 +417,26 @@ def run_micropython(
                     if sys.platform in ["win32", "msys", "cygwin"]:
                         return b"SKIP\n"
 
+                    # Timeout for waiting on PTY output.  When this expires
+                    # the target is expected to have finished executing the
+                    # previous input line and switched the terminal back to
+                    # raw mode, otherwise the kernel may echo the next input
+                    # line it receives and corrupt the captured output.  So
+                    # this must be generous enough to cover a slow target, eg
+                    # running under QEMU emulation.
+                    PTY_TIMEOUT = 0.05
+
                     def get(required=False):
                         rv = b""
                         while True:
-                            ready = select.select([master], [], [], 0.02)
+                            ready = select.select([master], [], [], PTY_TIMEOUT)
                             if ready[0] == [master]:
+                                # Output arrived within the window: read it,
+                                # then repeat the wait and keep accumulating
+                                # in case more output follows.
                                 rv += os.read(master, 1024)
                             else:
+                                # No output within the window.
                                 if not required or rv:
                                     return rv
 
@@ -530,7 +454,7 @@ def run_micropython(
                         os.write(master, b"\x03")
                         return get(True)
 
-                    with open(test_file, "rb") as f:
+                    with open(test.path(), "rb") as f:
                         # instead of: output_mupy = subprocess.check_output(cmdlist, stdin=f)
                         master, slave = pty.openpty()
                         try:
@@ -562,6 +486,7 @@ def run_micropython(
                                 stderr=subprocess.STDOUT,
                                 bufsize=0,
                                 preexec_fn=preexec_fn,
+                                cwd=cwd,
                             )
                             banner = get(True)
                             if send_sigint:
@@ -596,7 +521,7 @@ def run_micropython(
                             os.close(slave)
                 else:
                     output_mupy = subprocess.check_output(
-                        cmdlist + [test_file], stderr=subprocess.STDOUT
+                        cmdlist + [test.canonical_path()], stderr=subprocess.STDOUT, cwd=cwd
                     )
             except subprocess.CalledProcessError:
                 return b"CRASH"
@@ -611,7 +536,7 @@ def run_micropython(
             if sys.platform == "darwin":
                 cmdlist.extend(["-X", "realtime"])
 
-            cwd = os.path.dirname(test_file)
+            cwd = os.path.dirname(test.path())
 
             # if running via .mpy, first compile the .py file
             if args.via_mpy:
@@ -619,12 +544,12 @@ def run_micropython(
                 subprocess.check_output(
                     [MPYCROSS]
                     + args.mpy_cross_flags.split()
-                    + ["-o", mpy_filename, "-X", "emit=" + args.emit, test_file]
+                    + ["-o", mpy_filename, "-X", "emit=" + args.emit, test.canonical_path()]
                 )
                 mpy_modname = os.path.splitext(os.path.basename(mpy_filename))[0]
                 cmdlist.extend(["-m", mpy_modname])
             else:
-                cmdlist.append(test_file_abspath)
+                cmdlist.append(test.canonical_path())
 
             # run the actual test
             try:
@@ -644,9 +569,8 @@ def run_micropython(
 
     else:
         # run via pyboard interface
-        requires_target_wiring = test_file.endswith(tests_requiring_target_wiring)
         had_crash, output_mupy = pyb.run_script_on_remote_target(
-            args, test_file_abspath, is_special, requires_target_wiring
+            args, test.canonical_path(), is_special, test.requires_target_wiring
         )
 
     # canonical form for all ports/platforms is to use \n for end-of-line
@@ -664,13 +588,13 @@ def run_micropython(
     if is_special and not had_crash and b"\nSKIP\n" in output_mupy:
         return b"SKIP\n"
 
-    if is_special or test_file_abspath in tests_with_regex_output:
+    if is_special or test.test_file() in tests_with_regex_output:
         # convert parts of the output that are not stable across runs
         # Prefer emitter-specific expected output.
-        exp_file = test_file + "." + args.emit + ".exp"
+        exp_file = test.path() + "." + args.emit + ".exp"
         if not os.path.isfile(exp_file):
             # Fall back to generic expected output.
-            exp_file = test_file + ".exp"
+            exp_file = test.path() + ".exp"
         with open(exp_file, "rb") as f:
             lines_exp = []
             for line in f.readlines():
@@ -717,10 +641,11 @@ def run_feature_check(pyb, args, test_file):
     if pyb is not None and test_file.startswith("repl_"):
         # REPL feature tests will not run via pyboard because they require prompt interactivity
         return b""
-    test_file_path = base_path("feature_check", test_file)
-    return run_micropython(
-        pyb, args, test_file_path, test_file_path, is_special=True, is_feature_check=True
-    )
+    # Even if we run completely different tests in a different directory,
+    # we need to access feature_checks from the same directory as the
+    # run-tests.py script itself so use base_path.
+    test = Test(base_path("feature_check", test_file))
+    return run_micropython(pyb, args, test, is_special=True, is_feature_check=True)
 
 
 class TestError(Exception):
@@ -753,92 +678,62 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
     test_results = ThreadSafeCounter([])
 
     skip_tests = set()
-    skip_native = False
-    skip_int_big = False
-    skip_int_64 = False
-    skip_bytearray = False
-    skip_set_type = False
-    skip_slice = False
-    skip_async = False
-    skip_const = False
-    skip_revops = False
-    skip_fstring = False
-    skip_tstring = False
-    skip_endian = False
-    skip_inlineasm = False
-    has_complex = True
-    has_coverage = False
+    target_capabilities = {}
 
     if True:
-        # Even if we run completely different tests in a different directory,
-        # we need to access feature_checks from the same directory as the
-        # run-tests.py script itself so use base_path.
-
         # Check if micropython.native is supported, and skip such tests if it's not
         output = run_feature_check(pyb, args, "native_check.py")
-        if output != b"native\n":
-            skip_native = True
+        target_capabilities["native"] = output == b"native\n"
+
+        # For now, micropython.viper is in the same class as micropython.native
+        target_capabilities["viper"] = target_capabilities["native"]
 
         # Check if arbitrary-precision integers are supported, and skip such tests if it's not
         output = run_feature_check(pyb, args, "int_big.py")
-        if output != b"1000000000000000000000000000000000000000000000\n":
-            skip_int_big = True
+        target_capabilities["int-big"] = (
+            output == b"1000000000000000000000000000000000000000000000\n"
+        )
 
         # Check if 'long long' precision integers are supported, even if arbitrary precision is not
         output = run_feature_check(pyb, args, "int_64.py")
-        if output != b"4611686018427387904\n":
-            skip_int_64 = True
+        target_capabilities["int-64"] = output == b"4611686018427387904\n"
 
-        # Check if bytearray is supported, and skip such tests if it's not
+        # Check if bytearray is supported.
         output = run_feature_check(pyb, args, "bytearray.py")
-        if output != b"bytearray\n":
-            skip_bytearray = True
+        target_capabilities["bytearray"] = output == b"bytearray\n"
 
-        # Check if set type (and set literals) is supported, and skip such tests if it's not
-        output = run_feature_check(pyb, args, "set_check.py")
-        if output != b"{1}\n":
-            skip_set_type = True
+        # Check if set type (and set literals) and frozenset are supported.
+        output = run_feature_check(pyb, args, "set_check.py").split()
+        target_capabilities["set"] = output[0] == b"True"
+        target_capabilities["frozenset"] = output[1] == b"True"
 
         # Check if slice is supported, and skip such tests if it's not
         output = run_feature_check(pyb, args, "slice.py")
-        if output != b"slice\n":
-            skip_slice = True
+        target_capabilities["slice"] = output == b"slice\n"
 
-        # Check if async/await keywords are supported, and skip such tests if it's not
+        # Check if async/await keywords are supported.
         output = run_feature_check(pyb, args, "async_check.py")
-        if output != b"async\n":
-            skip_async = True
+        target_capabilities["async"] = output == b"async\n"
 
-        # Check if const keyword (MicroPython extension) is supported, and skip such tests if it's not
+        # Check if const keyword (MicroPython extension) is supported.
         output = run_feature_check(pyb, args, "const.py")
-        if output != b"1\n":
-            skip_const = True
+        target_capabilities["const"] = output == b"1\n"
 
         # Check if __rOP__ special methods are supported, and skip such tests if it's not
         output = run_feature_check(pyb, args, "reverse_ops.py")
-        if output == b"TypeError\n":
-            skip_revops = True
+        target_capabilities["reverse-op"] = output == b"reverse\n"
 
-        # Check if fstring feature is enabled, and skip such tests if it doesn't
+        # Check if fstrings are enabled.
         output = run_feature_check(pyb, args, "fstring.py")
-        if output != b"a=1\n":
-            skip_fstring = True
+        target_capabilities["fstring"] = output == b"a=1\n"
 
-        # Check if tstring feature is enabled, and skip such tests if it doesn't
+        # Check if tstrings are enabled.
         output = run_feature_check(pyb, args, "tstring.py")
-        if output != b"tstring\n":
-            skip_tstring = True
+        target_capabilities["tstring"] = output == b"tstring\n"
 
-        if args.inlineasm_arch == "thumb":
-            for feature in ("thumb2", "vfp"):
-                if feature not in args.inlineasm_features:
-                    for test in glob(f"inlineasm/thumb/asm_{feature}_*.py"):
-                        skip_tests.add(test)
-
-        if args.inlineasm_arch == "rv32":
-            for extension in RV32_ARCH_FLAGS:
-                if extension not in args.inlineasm_features:
-                    skip_tests.add(f"inlineasm/rv32/asm_ext_{extension}.py")
+        # Check if complex numbers are supported.
+        output = run_feature_check(pyb, args, "complex.py")
+        target_capabilities["complex"] = output == b"complex\n"
 
         # Check if emacs repl is supported, and skip such tests if it's not
         t = run_feature_check(pyb, args, "repl_emacs_check.py")
@@ -850,15 +745,28 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
         if "True" not in str(t, "ascii"):
             skip_tests.add("cmdline/repl_words_move.py")
 
+        # Check if it has coverage support.
+        output = run_feature_check(pyb, args, "coverage.py")
+        target_capabilities["coverage"] = output == b"coverage\n"
+
+        # Check if the target endianness matches the host endianness.
         upy_byteorder = run_feature_check(pyb, args, "byteorder.py")
-        has_complex = run_feature_check(pyb, args, "complex.py") == b"complex\n"
-        has_coverage = run_feature_check(pyb, args, "coverage.py") == b"coverage\n"
         cpy_byteorder = subprocess.check_output(
             CPYTHON3_CMD + [base_path("feature_check/byteorder.py")]
         )
-        skip_endian = upy_byteorder != cpy_byteorder
+        target_capabilities["host-endianness"] = upy_byteorder == cpy_byteorder
 
-        skip_inlineasm = not args.inlineasm_arch
+    # Check if the target supports floating point.
+    target_capabilities["float"] = args.float_prec > 0
+    target_capabilities["float-32bit"] = args.float_prec >= 32
+    target_capabilities["float-64bit"] = args.float_prec >= 64
+
+    # Check if the target supports inline assembler.
+    if args.inlineasm_arch:
+        asm = f"asm-{args.inlineasm_arch}"
+        target_capabilities[asm] = True
+        for feature in args.inlineasm_features:
+            target_capabilities[f"{asm}-{feature}"] = True
 
     # Some tests shouldn't be run on GitHub Actions
     if os.getenv("GITHUB_ACTIONS") == "true":
@@ -866,54 +774,16 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
             # fails with stack overflow on Debug builds
             skip_tests.add("misc/sys_settrace_features.py")
 
-    if args.float_prec == 0:
-        skip_tests.update(tests_requiring_float)
-    if args.float_prec < 32:
-        skip_tests.add(
-            "float/float2int_intbig.py"
-        )  # requires fp32, there's float2int_fp30_intbig.py instead
-        skip_tests.add(
-            "float/float_struct_e.py"
-        )  # requires fp32, there's float_struct_e_fp30.py instead
-        skip_tests.add("float/bytes_construct.py")  # requires fp32
-        skip_tests.add("float/bytearray_construct.py")  # requires fp32
-        skip_tests.add("float/float_format_ints_power10.py")  # requires fp32
-    if args.float_prec < 64:
-        skip_tests.add("float/float_divmod.py")  # tested by float/float_divmod_relaxed.py instead
-        skip_tests.add("float/float2int_doubleprec_intbig.py")
-        skip_tests.add("float/float_struct_e_doubleprec.py")
-        skip_tests.add("float/float_format_ints_doubleprec.py")
-        skip_tests.add("float/float_parse_doubleprec.py")
-
     if not args.unicode:
         if args.via_mpy:
             skip_tests.add("basics/string_escape.py")  # stores a utf-8 character in the mpy file
         skip_tests.add("extmod/json_loads.py")  # tests loading a utf-8 character
 
-    if skip_slice:
-        skip_tests.update(tests_requiring_slice)
-
-    if not has_complex:
-        skip_tests.add("float/complex1.py")
-        skip_tests.add("float/complex1_intbig.py")
-        skip_tests.add("float/complex1_micropython.py")
-        skip_tests.add("float/complex_reverse_op.py")
-        skip_tests.add("float/complex_special_methods.py")
-        skip_tests.add("float/int_big_float.py")
-        skip_tests.add("float/true_value.py")
-        skip_tests.add("float/types.py")
-        skip_tests.add("float/complex_dunder.py")
-
-    if not has_coverage:
-        skip_tests.add("cmdline/cmd_parsetree.py")
-        skip_tests.add("cmdline/repl_sys_ps1_ps2.py")
-        skip_tests.add("extmod/ssl_poll.py")
-
     # Skip thread mutation tests on targets that have unsafe threading behaviour.
     if args.thread == "unsafe":
         for t in tests:
-            if t.startswith("thread/mutate_"):
-                skip_tests.add(t)
+            if t.test_file().startswith("thread/mutate_"):
+                skip_tests.add(t.test_file())
 
     # Some tests shouldn't be run on pyboard
     if args.platform not in PC_PLATFORMS:
@@ -947,76 +817,49 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
 
     skip_tests = [os.path.realpath(base_path(skip_test)) for skip_test in skip_tests]
 
-    def run_one_test(test_file):
-        test_file_abspath = os.path.abspath(test_file).replace("\\", "/")
-        # If test_file is one of our own tests always make it relative to our tests/ dir and
-        # otherwise use the absolute path, regardless of actual path passed,
-        # such that display and result output is always the same.
-        try:
-            test_file_relpath = os.path.relpath(test_file, start=base_path())
-            if not test_file_relpath.startswith(".."):
-                test_file = test_file_relpath
-            else:
-                test_file = test_file_abspath
-        except ValueError:
-            # Path on different drive on Windows.
-            test_file = test_file_abspath
-        test_file = test_file.replace("\\", "/")
-
+    def run_one_test(test):
         if args.filters:
             # Default verdict is the opposite of the first action
             verdict = "include" if args.filters[0][0] == "exclude" else "exclude"
             for action, pat in args.filters:
-                if pat.search(test_file):
+                if pat.search(test.name()):
                     verdict = action
             if verdict == "exclude":
                 return
 
-        test_basename = test_file.replace("..", "_").replace("./", "").replace("/", "_")
-        test_name = os.path.splitext(os.path.basename(test_file))[0]
-        is_native = test_name.startswith("native_") or test_name.startswith("viper_")
-        is_endian = test_name.endswith("_endian")
-        is_int_big = (
-            test_name.startswith("int_big")
-            or test_name.endswith("_intbig")
-            or test_name.startswith("ffi_int")  # these tests contain large integer literals
-        )
-        is_int_64 = test_name.startswith("int_64") or test_name.endswith("_int64")
-        is_bytearray = test_name.startswith("bytearray") or test_name.endswith("_bytearray")
-        is_set_type = test_name.startswith(("set_", "frozenset")) or test_name.endswith("_set")
-        is_slice = test_name.find("slice") != -1
-        is_async = test_name.startswith(("async_", "asyncio_")) or test_name.endswith("_async")
-        is_const = test_name.startswith("const")
-        is_fstring = test_name.startswith("string_fstring") or test_name.endswith("_fstring")
-        is_tstring = test_name.startswith("string_tstring") or test_name.endswith("_tstring")
-        is_inlineasm = test_name.startswith("asm")
+        skip_it = test.path() in skip_tests
 
-        skip_it = os.path.realpath(test_file) in skip_tests
-        skip_it |= skip_native and is_native
-        skip_it |= skip_endian and is_endian
-        skip_it |= skip_int_big and is_int_big
-        skip_it |= skip_int_64 and is_int_64
-        skip_it |= skip_bytearray and is_bytearray
-        skip_it |= skip_set_type and is_set_type
-        skip_it |= skip_slice and is_slice
-        skip_it |= skip_async and is_async
-        skip_it |= skip_const and is_const
-        skip_it |= skip_revops and "reverse_op" in test_name
-        skip_it |= skip_fstring and is_fstring
-        skip_it |= skip_tstring and is_tstring
-        skip_it |= skip_inlineasm and is_inlineasm
+        skip_reasons = []
+        for requirement in test.requires_feature:
+            if requirement[0] == "!":
+                ok = not target_capabilities.get(requirement[1:], False)
+            else:
+                ok = target_capabilities.get(requirement, False)
+            if not ok:
+                skip_reasons.append(requirement)
 
         if skip_it:
-            print("skip ", test_file)
-            test_results.append((test_file, "skip", ""))
+            print("skip ", test.name())
+            test_results.append((test.name(), "skip", ""))
+            return
+        elif skip_reasons:
+            reasons = " ".join(skip_reasons)
+            print(f"skip  {test.name():40} (requires: {reasons})")
+            test_results.append((test.name(), "skip", f"requires: {reasons}"))
             return
         elif args.dry_run:
-            print("found", test_file)
-            test_results.append((test_file, "found", ""))
+            print("found", test.name())
+            test_results.append((test.name(), "found", ""))
             return
 
         # Run the test on the MicroPython target.
-        output_mupy = run_micropython(pyb, args, test_file, test_file_abspath)
+        if sys.stdout.isatty():
+            print(f"....  {test.name()}", end="\r")
+        try:
+            output_mupy = run_micropython(pyb, args, test)
+        except (OSError, KeyboardInterrupt):
+            print(f"interrupted {test.name()}")
+            raise
 
         # Check if the target requested to skip this test.
         if output_mupy == b"SKIP\n":
@@ -1026,12 +869,12 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
                 # reset.  Wait for the soft reset to finish, so we don't interrupt the
                 # start-up code (eg boot.py) when preparing to run the next test.
                 pyb.read_until(1, b"raw REPL; CTRL-B to exit\r\n")
-            print("skip ", test_file)
-            test_results.append((test_file, "skip", ""))
+            print("skip ", test.name())
+            test_results.append((test.name(), "skip", ""))
             return
         elif output_mupy == b"SKIP-TOO-LARGE\n":
-            print("lrge ", test_file)
-            test_results.append((test_file, "skip", "too large"))
+            print("lrge ", test.name())
+            test_results.append((test.name(), "skip", "too large"))
             return
 
         # Look at the output of the test to see if unittest was used.
@@ -1042,7 +885,7 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
         ):
             raise TestError(
                 (
-                    "error: test {} requires unittest".format(test_file),
+                    "error: test {} requires unittest".format(test.name()),
                     "(eg run `mpremote mip install unittest` to install it)",
                 )
             )
@@ -1069,10 +912,10 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
             output_expected = None
         else:
             # Prefer emitter-specific expected output.
-            test_file_expected = test_file + "." + args.emit + ".exp"
+            test_file_expected = test.path() + "." + args.emit + ".exp"
             if not os.path.isfile(test_file_expected):
                 # Fall back to generic expected output.
-                test_file_expected = test_file + ".exp"
+                test_file_expected = test.path() + ".exp"
             if os.path.isfile(test_file_expected):
                 # Expected output given by a file, so read that in.
                 with open(test_file_expected, "rb") as f:
@@ -1081,8 +924,8 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
                 # Run CPython to work out expected output.
                 try:
                     output_expected = subprocess.check_output(
-                        CPYTHON3_CMD + [test_file_abspath],
-                        cwd=os.path.dirname(test_file),
+                        CPYTHON3_CMD + [test.canonical_path()],
+                        cwd=os.path.dirname(test.path()),
                         stderr=subprocess.STDOUT,
                     )
                 except subprocess.CalledProcessError as er:
@@ -1112,20 +955,20 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
             testcase_count.add(len(output_expected.splitlines()))
             test_passed = output_expected == output_mupy
 
-        filename_expected = os.path.join(result_dir, test_basename + ".exp")
-        filename_mupy = os.path.join(result_dir, test_basename + ".out")
+        filename_expected = os.path.join(result_dir, test.result_file_name() + ".exp")
+        filename_mupy = os.path.join(result_dir, test.result_file_name() + ".out")
 
         # Print test summary, update counters, and save .exp/.out files if needed.
         if test_passed:
-            print("pass ", test_file, extra_info)
-            test_results.append((test_file, "pass", ""))
+            print("pass ", test.name(), extra_info)
+            test_results.append((test.name(), "pass", ""))
             rm_f(filename_expected)
             rm_f(filename_mupy)
         else:
             if output_mupy.startswith(b"could not enter raw repl"):
                 extra_info = "raw REPL failed"
                 raw_repl_failure_count.increment()
-            print("FAIL ", test_file, extra_info)
+            print("FAIL ", test.name(), extra_info)
             if output_expected is not None:
                 with open(filename_expected, "wb") as f:
                     f.write(output_expected)
@@ -1133,15 +976,15 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
                 rm_f(filename_expected)  # in case left over from previous failed run
             with open(filename_mupy, "wb") as f:
                 f.write(output_mupy)
-            test_results.append((test_file, "fail", ""))
+            test_results.append((test.name(), "fail", ""))
 
         # Print a note if this looks like it might have been a misfired unittest
         if not uses_unittest and not test_passed:
-            with open(test_file, "r", encoding="utf-8") as f:
+            with open(test.path(), "r", encoding="utf-8") as f:
                 if any(re.match("^import.+unittest", l) for l in f.readlines()):
                     print(
                         "NOTE: {} may be a unittest that doesn't run unittest.main()".format(
-                            test_file
+                            test.name()
                         )
                     )
 
@@ -1357,18 +1200,18 @@ the last matching regex is used:
             test_extensions += ("*.js", "*.mjs")
 
         all_test_dirs = []
-        main_tests_dir_in_args = None
+        main_tests_dir_in_args = False
+        main_tests_dir = os.path.realpath(base_path())
         if args.test_dirs is not None:
             # Run tests from given directories though if user explicitly passes this directory as argument
             # still do the normal test discovery to be consistent with running from within this directory.
-            main_tests_dir = os.path.realpath(base_path())
             for test_dir in args.test_dirs:
                 if os.path.realpath(test_dir) == main_tests_dir:
-                    main_tests_dir_in_args = test_dir
+                    main_tests_dir_in_args = True
                 else:
                     all_test_dirs.append(test_dir)
 
-        if args.test_dirs is None or main_tests_dir_in_args is not None:
+        if args.test_dirs is None or main_tests_dir_in_args:
             test_dirs = (
                 "basics",
                 "micropython",
@@ -1385,20 +1228,17 @@ the last matching regex is used:
             if args.unicode:
                 test_dirs += ("unicode",)
             port_specific_test_dir = "ports/{}".format(platform_to_port(args.platform))
-            if os.path.isdir(port_specific_test_dir):
+            if os.path.isdir(os.path.join(main_tests_dir, port_specific_test_dir)):
                 test_dirs += (port_specific_test_dir,)
             if args.platform in PC_PLATFORMS:
                 # run PC tests
-                test_dirs += ("import",)
+                # Include extmod_hardware to check those tests can at least be
+                # compiled and/or skipped, including on unix minimal variant.
+                test_dirs += ("extmod_hardware", "import")
                 if args.build != "minimal":
                     test_dirs += ("cmdline", "io")
 
-            all_test_dirs.extend(
-                test_dir
-                if main_tests_dir_in_args is None
-                else os.path.join(main_tests_dir_in_args, test_dir)
-                for test_dir in test_dirs
-            )
+            all_test_dirs.extend(os.path.join(main_tests_dir, test_dir) for test_dir in test_dirs)
 
         tests = sorted(
             test_file
@@ -1411,8 +1251,12 @@ the last matching regex is used:
         # tests explicitly given
         tests = args.files
 
+    # The `tests` list is a list of all test filenames.
+    # Turn that into a list of `Test` objects.
+    tests = create_test_list(tests)
+
     # If any tests need it, prepare the target_wiring script for the target.
-    if pyb and any(test.endswith(tests_requiring_target_wiring) for test in tests):
+    if pyb and any(test.requires_target_wiring for test in tests):
         detect_target_wiring_script(pyb, args)
 
     # End the target information line.
