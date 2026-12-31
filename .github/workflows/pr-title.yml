@@ -1,0 +1,33 @@
+name: PR title
+
+# Pull requests are squash-merged: their title becomes the commit message on
+# stm32-steami-rev1d-final. The job `pr-title` is a required check: do not rename it.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The title goes through the environment, never into the script text.
+      - name: Check the pull request title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          regex='^[^!]+: [A-Z].* .+\.$'
+          if ! [[ "$PR_TITLE" =~ $regex ]]; then
+            echo "::error::Invalid pull request title: "$PR_TITLE". Expected form: prefix: Description."
+            exit 1
+          fi
+          echo "Valid title: $PR_TITLE"
